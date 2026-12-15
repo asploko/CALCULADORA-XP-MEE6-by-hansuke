@@ -1,6 +1,6 @@
 [package]
 name = "mee6-xp-planner"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2021"
 description = "CALCULADORA-XP/MEE6 by hansuke - Calculadora de progressão/regressão de XP do MEE6 com infográfico Apple Bento Grid 1920x1080"
 
@@ -32,5 +32,4 @@ windows = { version = "0.58", features = [
 opt-level = 3         # Otimização padrão de release (evita layout anômalo em scanners ML)
 lto = "fat"           # Link-Time Optimization completo
 codegen-units = 1     # Máxima otimização entre módulos
-panic = "abort"       # Remove tabelas de unwinding
 strip = "symbols"     # Remove símbolos de debug do .exe final

@@ -45,8 +45,8 @@ pub fn parse_xp_value(raw: &str) -> Option<u64> {
         .replace('O', "0")
         .replace('o', "0");
 
-    // Strip trailing "xp" if attached
-    if s.len() >= 2 && s[s.len() - 2..].eq_ignore_ascii_case("xp") {
+    // Strip trailing "xp" safely (never slice inside multi-byte UTF-8 characters)
+    if s.to_ascii_lowercase().ends_with("xp") {
         s.truncate(s.len() - 2);
     }
     if s.is_empty() {
@@ -62,7 +62,8 @@ pub fn parse_xp_value(raw: &str) -> Option<u64> {
     };
 
     let mut num_str = if mult.is_some() {
-        s[..s.len() - 1].to_string()
+        s.pop();
+        s
     } else {
         s
     };
@@ -526,5 +527,24 @@ mod tests {
         let circ = make_circular_avatar(&src, 128);
         assert_eq!(circ.get_pixel(0, 0).0[3], 0);
         assert_eq!(circ.get_pixel(64, 64).0[3], 255);
+    }
+
+    #[test]
+    fn test_parse_xp_utf8_never_panics() {
+        // Regression test: multi-byte UTF-8 strings from OCR must never panic
+        for s in ["NÍVEL", "João", "é", "a•", "•", "🔥", "—", "café", "7.78KXP"] {
+            let _ = parse_xp_value(s);
+        }
+        assert_eq!(parse_xp_value("7.78KXP"), Some(7780));
+        assert_eq!(parse_xp_value("NÍVEL"), None);
+        assert_eq!(parse_xp_value("João"), None);
+    }
+
+    #[test]
+    fn test_live_windows_ocr_on_worker_thread() {
+        let img = RgbaImage::from_pixel(934, 282, Rgba([35, 39, 42, 255]));
+        let handle = std::thread::spawn(move || analyze_rank_image(&img));
+        let res = handle.join().expect("worker thread panicked");
+        println!("OCR result: {:?}, warnings: {:?}", res.level, res.warnings);
     }
 }

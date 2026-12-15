@@ -188,7 +188,15 @@ impl Mee6PlannerApp {
         self.ocr_rx = Some(rx);
 
         thread::spawn(move || {
-            let res = analyze_rank_image(&img);
+            let res = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                analyze_rank_image(&img)
+            })) {
+                Ok(r) => r,
+                Err(_) => RankOcrResult {
+                    warnings: vec!["Erro interno inesperado ao processar a imagem via OCR.".into()],
+                    ..Default::default()
+                },
+            };
             let _ = tx.send(res);
         });
     }
