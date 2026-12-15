@@ -1,8 +1,8 @@
 1 ICON "assets/logo.ico"
 
 1 VERSIONINFO
-FILEVERSION     1,3,1,0
-PRODUCTVERSION  1,3,1,0
+FILEVERSION     1,3,2,0
+PRODUCTVERSION  1,3,2,0
 FILEOS          0x40004
 FILETYPE        0x1
 BEGIN
@@ -12,12 +12,12 @@ BEGIN
     BEGIN
       VALUE "CompanyName",      "hansuke"
       VALUE "FileDescription",  "CALCULADORA-XP/MEE6 by hansuke"
-      VALUE "FileVersion",      "1.3.1.0"
+      VALUE "FileVersion",      "1.3.2.0"
       VALUE "InternalName",     "CALCULADORA-XP-MEE6-by-hansuke"
       VALUE "LegalCopyright",   "Copyright (c) 2026 hansuke"
       VALUE "OriginalFilename", "CALCULADORA-XP-MEE6-by-hansuke.exe"
       VALUE "ProductName",      "CALCULADORA-XP/MEE6 by hansuke"
-      VALUE "ProductVersion",   "1.3.1.0"
+      VALUE "ProductVersion",   "1.3.2.0"
     END
   END
   BLOCK "VarFileInfo"

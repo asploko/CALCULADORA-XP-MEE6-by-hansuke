@@ -495,10 +495,10 @@ impl eframe::App for Mee6PlannerApp {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        // Brand Header
+                        // Brand Header + Compact Language Switcher
                         ui.horizontal(|ui| {
                             if let Some(logo) = &self.logo_tex {
-                                ui.image((logo.id(), Vec2::splat(40.0)));
+                                ui.image((logo.id(), Vec2::splat(38.0)));
                             } else {
                                 Frame::none()
                                     .fill(accent)
@@ -513,20 +513,65 @@ impl eframe::App for Mee6PlannerApp {
                                         );
                                     });
                             }
-                            ui.add_space(6.0);
+                            ui.add_space(4.0);
                             ui.vertical(|ui| {
                                 ui.label(
                                     RichText::new("CALCULADORA-XP/MEE6")
-                                        .size(15.5)
+                                        .size(14.5)
                                         .strong()
                                         .color(TEXT_PRIMARY),
                                 );
-                                ui.label(
-                                    RichText::new("by hansuke")
-                                        .size(12.0)
-                                        .strong()
-                                        .color(accent),
-                                );
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new("by hansuke")
+                                            .size(11.5)
+                                            .strong()
+                                            .color(accent),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        // Segmented Language Selector: PT | EN | ES
+                                        Frame::none()
+                                            .fill(BG_INPUT)
+                                            .stroke(Stroke::new(
+                                                1.0_f32,
+                                                Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+                                            ))
+                                            .rounding(Rounding::same(8.0))
+                                            .inner_margin(Margin::same(2.0))
+                                            .show(ui, |ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = 2.0;
+                                                    for option in Lang::ALL.iter().rev() {
+                                                        let active = self.lang == *option;
+                                                        let btn = egui::Button::new(
+                                                            RichText::new(option.code())
+                                                                .size(10.5)
+                                                                .strong()
+                                                                .color(if active {
+                                                                    Color32::WHITE
+                                                                } else {
+                                                                    TEXT_SECONDARY
+                                                                }),
+                                                        )
+                                                        .fill(if active {
+                                                            APPLE_BLUE
+                                                        } else {
+                                                            Color32::TRANSPARENT
+                                                        })
+                                                        .stroke(Stroke::NONE)
+                                                        .rounding(Rounding::same(6.0))
+                                                        .min_size(Vec2::new(26.0, 22.0));
+                                                        if ui.add(btn).clicked() && !active {
+                                                            self.lang = *option;
+                                                            self.status_msg =
+                                                                self.lang.ui_ready_status().into();
+                                                            self.dirty = true;
+                                                        }
+                                                    }
+                                                });
+                                            });
+                                    });
+                                });
                             });
                         });
 
@@ -882,72 +927,95 @@ impl eframe::App for Mee6PlannerApp {
                     });
             });
 
-        // ---- Top Action Bar ----
+        // ---- Top Action Bar (responsive, zero overlap on compact windows) ----
         egui::TopBottomPanel::top("top_bar")
-            .exact_height(64.0)
             .frame(
                 Frame::none()
                     .fill(BG_SIDEBAR)
                     .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18)))
-                    .inner_margin(Margin::symmetric(18.0, 12.0)),
+                    .inner_margin(Margin::symmetric(16.0, 10.0)),
             )
             .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    let (badge_txt, badge_fg, badge_bg) = match self.cached_plan.mode {
-                        PlanMode::Progression => (
-                            self.lang.ui_badge_progression(
-                                &self.lang.format_number(self.cached_plan.abs_xp_difference),
-                            ),
-                            APPLE_BLUE,
-                            Color32::from_rgba_unmultiplied(10, 132, 255, 32),
-                        ),
-                        PlanMode::Regression => (
-                            self.lang.ui_badge_regression(
-                                &self.lang.format_number(self.cached_plan.abs_xp_difference),
-                            ),
-                            APPLE_RED,
-                            Color32::from_rgba_unmultiplied(255, 69, 58, 32),
-                        ),
-                        PlanMode::Reached => (
-                            self.lang.ui_badge_reached().to_string(),
-                            APPLE_GREEN,
-                            Color32::from_rgba_unmultiplied(48, 209, 88, 32),
-                        ),
-                    };
+                let avail_w = ui.available_width();
+                let show_avg_pill = avail_w >= 650.0;
+                let compact_buttons = avail_w < 560.0;
 
+                let (badge_txt, badge_fg, badge_bg) = match self.cached_plan.mode {
+                    PlanMode::Progression => (
+                        self.lang.ui_badge_progression(
+                            &self.lang.format_number(self.cached_plan.abs_xp_difference),
+                        ),
+                        APPLE_BLUE,
+                        Color32::from_rgba_unmultiplied(10, 132, 255, 32),
+                    ),
+                    PlanMode::Regression => (
+                        self.lang.ui_badge_regression(
+                            &self.lang.format_number(self.cached_plan.abs_xp_difference),
+                        ),
+                        APPLE_RED,
+                        Color32::from_rgba_unmultiplied(255, 69, 58, 32),
+                    ),
+                    PlanMode::Reached => (
+                        self.lang.ui_badge_reached().to_string(),
+                        APPLE_GREEN,
+                        Color32::from_rgba_unmultiplied(48, 209, 88, 32),
+                    ),
+                };
+
+                let save_label = if compact_buttons {
+                    match self.lang {
+                        Lang::Pt => "Salvar PNG",
+                        Lang::En => "Save PNG",
+                        Lang::Es => "Guardar PNG",
+                    }
+                } else {
+                    self.lang.ui_btn_save()
+                };
+                let copy_label = if compact_buttons {
+                    match self.lang {
+                        Lang::Pt => "Copiar",
+                        Lang::En => "Copy",
+                        Lang::Es => "Copiar",
+                    }
+                } else {
+                    self.lang.ui_btn_copy()
+                };
+
+                ui.horizontal(|ui| {
                     Frame::none()
                         .fill(badge_bg)
                         .rounding(Rounding::same(99.0))
-                        .inner_margin(Margin::symmetric(12.0, 6.0))
+                        .inner_margin(Margin::symmetric(11.0, 6.0))
                         .show(ui, |ui| {
                             ui.label(RichText::new(badge_txt).size(12.0).strong().color(badge_fg));
                         });
 
-                    ui.add_space(4.0);
-
-                    let summary_txt = if let Some(daily) = &self.cached_plan.medium.daily_time_str {
-                        self.lang.ui_summary_avg(daily)
-                    } else {
-                        self.lang.ui_summary_avg(&self.cached_plan.medium.total_time_str)
-                    };
-                    Frame::none()
-                        .fill(BG_PILL)
-                        .rounding(Rounding::same(99.0))
-                        .inner_margin(Margin::symmetric(10.0, 6.0))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(summary_txt).size(11.5).color(TEXT_SECONDARY));
-                        });
+                    if show_avg_pill {
+                        ui.add_space(4.0);
+                        let summary_txt = if let Some(daily) = &self.cached_plan.medium.daily_time_str {
+                            self.lang.ui_summary_avg(daily)
+                        } else {
+                            self.lang.ui_summary_avg(&self.cached_plan.medium.total_time_str)
+                        };
+                        Frame::none()
+                            .fill(BG_PILL)
+                            .rounding(Rounding::same(99.0))
+                            .inner_margin(Margin::symmetric(10.0, 6.0))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(summary_txt).size(11.5).color(TEXT_SECONDARY));
+                            });
+                    }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let save_btn = egui::Button::new(
-                            RichText::new(self.lang.ui_btn_save())
+                            RichText::new(save_label)
                                 .size(12.5)
                                 .strong()
                                 .color(Color32::WHITE),
                         )
                         .fill(APPLE_BLUE)
                         .rounding(Rounding::same(10.0))
-                        .min_size(Vec2::new(168.0, 36.0));
+                        .min_size(Vec2::new(if compact_buttons { 98.0 } else { 164.0 }, 34.0));
                         if ui.add(save_btn).clicked() {
                             self.save_png_dialog();
                         }
@@ -955,7 +1023,7 @@ impl eframe::App for Mee6PlannerApp {
                         ui.add_space(6.0);
 
                         let copy_btn = egui::Button::new(
-                            RichText::new(self.lang.ui_btn_copy())
+                            RichText::new(copy_label)
                                 .size(12.5)
                                 .strong()
                                 .color(TEXT_PRIMARY),
@@ -966,53 +1034,10 @@ impl eframe::App for Mee6PlannerApp {
                             Color32::from_rgba_unmultiplied(255, 255, 255, 28),
                         ))
                         .rounding(Rounding::same(10.0))
-                        .min_size(Vec2::new(112.0, 36.0));
+                        .min_size(Vec2::new(if compact_buttons { 74.0 } else { 112.0 }, 34.0));
                         if ui.add(copy_btn).clicked() {
                             self.copy_image_to_clipboard();
                         }
-
-                        ui.add_space(8.0);
-
-                        // Segmented Language Selector: PT | EN | ES
-                        Frame::none()
-                            .fill(BG_INPUT)
-                            .stroke(Stroke::new(
-                                1.0_f32,
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 22),
-                            ))
-                            .rounding(Rounding::same(9.0))
-                            .inner_margin(Margin::same(3.0))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 2.0;
-                                    for option in Lang::ALL.iter().rev() {
-                                        let active = self.lang == *option;
-                                        let btn = egui::Button::new(
-                                            RichText::new(option.code())
-                                                .size(11.0)
-                                                .strong()
-                                                .color(if active {
-                                                    Color32::WHITE
-                                                } else {
-                                                    TEXT_SECONDARY
-                                                }),
-                                        )
-                                        .fill(if active {
-                                            APPLE_BLUE
-                                        } else {
-                                            Color32::TRANSPARENT
-                                        })
-                                        .stroke(Stroke::NONE)
-                                        .rounding(Rounding::same(7.0))
-                                        .min_size(Vec2::new(30.0, 26.0));
-                                        if ui.add(btn).clicked() && !active {
-                                            self.lang = *option;
-                                            self.status_msg = self.lang.ui_ready_status().into();
-                                            self.dirty = true;
-                                        }
-                                    }
-                                });
-                            });
                     });
                 });
             });
