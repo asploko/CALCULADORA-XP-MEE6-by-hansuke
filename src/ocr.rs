@@ -49,6 +49,14 @@ pub fn parse_xp_value(raw: &str) -> Option<u64> {
     if s.to_ascii_lowercase().ends_with("xp") {
         s.truncate(s.len() - 2);
     }
+    // Fix common Windows OCR misreads of thin sans-serif 'K' ("1<", "|<", "I<", "l<", "!<")
+    for k_misread in ["1<", "|<", "I<", "l<", "!<", "k<", "K<"] {
+        if s.ends_with(k_misread) {
+            s.truncate(s.len() - k_misread.len());
+            s.push('K');
+            break;
+        }
+    }
     if s.is_empty() {
         return None;
     }
@@ -136,7 +144,10 @@ fn extract_xp_pair_from_text(text: &str) -> Option<(u64, u64)> {
 
 fn is_level_keyword(word: &str) -> bool {
     let low = word.trim().to_lowercase();
-    matches!(low.as_str(), "level" | "lvl" | "nível" | "nivel" | "level:" | "nível:")
+    matches!(
+        low.as_str(),
+        "level" | "lvl" | "nível" | "nivel" | "level:" | "nível:" | "vel" | "lvel" | "el" | "le"
+    )
 }
 
 fn parse_level_inline(text: &str) -> Option<u32> {
@@ -156,9 +167,9 @@ fn parse_level_inline(text: &str) -> Option<u32> {
                 }
             }
         }
-        // Handle glued "LEVEL45"
+        // Handle glued "LEVEL45", "EL29", "VEL29", "LVL29"
         let low = cleaned.to_lowercase();
-        for prefix in ["level", "lvl", "nível", "nivel"] {
+        for prefix in ["level", "lvl", "nível", "nivel", "lvel", "vel", "el"] {
             if let Some(rest) = low.strip_prefix(prefix) {
                 let digits = rest.replace('o', "0");
                 if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
@@ -306,7 +317,10 @@ fn extract_username(boxes: &[OcrBox], w: u32, h: u32) -> Option<String> {
             continue;
         }
         let low = text.to_lowercase();
-        if matches!(low.as_str(), "rank" | "level" | "lvl" | "nível" | "nivel" | "xp" | "/") {
+        if matches!(
+            low.as_str(),
+            "rank" | "level" | "lvl" | "nível" | "nivel" | "xp" | "/" | "le" | "el" | "vel"
+        ) {
             continue;
         }
         if low.contains("rank") || low.contains("level") || low.contains("nível") {
@@ -415,27 +429,62 @@ pub fn analyze_rank_image(image: &RgbaImage) -> RankOcrResult {
     result
 }
 
+/// Preprocess dark MEE6 cards into crisp dark-text-on-white images for Windows OCR.
+fn preprocess_for_ocr(image: &RgbaImage) -> (RgbaImage, f32) {
+    let (orig_w, orig_h) = image.dimensions();
+    let scale = if orig_w < 1200 { 2.0f32 } else { 1.0f32 };
+    let resized = if scale > 1.0 {
+        image::imageops::resize(
+            image,
+            (orig_w as f32 * scale) as u32,
+            (orig_h as f32 * scale) as u32,
+            FilterType::Lanczos3,
+        )
+    } else {
+        image.clone()
+    };
+
+    // Sample right 65% of the card (text area) to check if background is dark
+    let (w, h) = resized.dimensions();
+    let x_start = (w as f32 * 0.30) as u32;
+    let mut lum_sum: u64 = 0;
+    let mut count: u64 = 0;
+    for y in (0..h).step_by(4) {
+        for x in (x_start..w).step_by(4) {
+            let p = resized.get_pixel(x, y).0;
+            let lum = (p[0] as u64 * 299 + p[1] as u64 * 587 + p[2] as u64 * 114) / 1000;
+            lum_sum += lum;
+            count += 1;
+        }
+    }
+    let avg_lum = if count > 0 { lum_sum / count } else { 0 };
+
+    if avg_lum < 128 {
+        // Invert & boost contrast so dim gray/cyan text becomes crisp dark ink on white
+        let mut out = RgbaImage::new(w, h);
+        for (x, y, px) in resized.enumerate_pixels() {
+            let [r, g, b, _] = px.0;
+            // Use max channel so colored cyan/blue text ("LEVEL 29") stays bright before inversion
+            let max_ch = r.max(g).max(b) as f32;
+            let lum = (r as f32 * 0.299 + g as f32 * 0.587 + b as f32 * 0.114).max(max_ch * 0.85);
+            // Boost dim text (like #7F8384 "/ 5.75K XP") and push dark bg (< 32) to pure white
+            let stretched = ((lum - 24.0) / 150.0).clamp(0.0, 1.0);
+            let inv = ((1.0 - stretched) * 255.0).round() as u8;
+            out.put_pixel(x, y, Rgba([inv, inv, inv, 255]));
+        }
+        (out, scale)
+    } else {
+        (resized, scale)
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn run_platform_ocr(image: &RgbaImage) -> Result<Vec<OcrBox>, String> {
     use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
     use windows::Media::Ocr::OcrEngine;
     use windows::Storage::Streams::DataWriter;
 
-    let (orig_w, orig_h) = image.dimensions();
-    let scale = if orig_w < 1000 { 2.0f32 } else { 1.0f32 };
-    let scaled_img;
-    let target = if scale > 1.0 {
-        scaled_img = image::imageops::resize(
-            image,
-            (orig_w as f32 * scale) as u32,
-            (orig_h as f32 * scale) as u32,
-            FilterType::Lanczos3,
-        );
-        &scaled_img
-    } else {
-        image
-    };
-
+    let (target, scale) = preprocess_for_ocr(image);
     let (w, h) = target.dimensions();
     let writer = DataWriter::new().map_err(|e| format!("Erro DataWriter: {e}"))?;
     writer
@@ -541,10 +590,22 @@ mod tests {
     }
 
     #[test]
-    fn test_live_windows_ocr_on_worker_thread() {
-        let img = RgbaImage::from_pixel(934, 282, Rgba([35, 39, 42, 255]));
-        let handle = std::thread::spawn(move || analyze_rank_image(&img));
-        let res = handle.join().expect("worker thread panicked");
-        println!("OCR result: {:?}, warnings: {:?}", res.level, res.warnings);
+    fn test_parse_windows_ocr_mee6_quirks() {
+        // Real Windows OCR boxes from a dark MEE6 /rank screenshot
+        let boxes = vec![
+            OcrBox { text: "RANK".into(), x1: 467.0, y1: 81.5, x2: 526.5, y2: 100.5 },
+            OcrBox { text: "#2326".into(), x1: 536.0, y1: 55.0, x2: 724.0, y2: 100.0 },
+            OcrBox { text: "LE".into(), x1: 746.0, y1: 82.0, x2: 766.0, y2: 100.0 },
+            OcrBox { text: "EL29".into(), x1: 785.0, y1: 55.0, x2: 880.5, y2: 100.0 },
+            OcrBox { text: "cazcudo".into(), x1: 279.0, y1: 137.0, x2: 431.5, y2: 166.5 },
+            OcrBox { text: "5.591<".into(), x1: 699.5, y1: 146.5, x2: 763.0, y2: 166.5 },
+            OcrBox { text: "/".into(), x1: 771.0, y1: 142.0, x2: 780.0, y2: 170.0 },
+            OcrBox { text: "5.751<".into(), x1: 788.5, y1: 147.0, x2: 849.0, y2: 166.0 },
+        ];
+        let (user, lvl, cur, mx) = parse_rank_boxes(&boxes, 934, 282);
+        assert_eq!(user.as_deref(), Some("cazcudo"));
+        assert_eq!(lvl, Some(29));
+        assert_eq!(cur, Some(5590));
+        assert_eq!(mx, Some(5750));
     }
 }
