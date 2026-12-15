@@ -1,6 +1,8 @@
 //! Official MEE6 XP formulas, progression/regression engine, and daily schedule builder.
 
-use chrono::{Datelike, Duration, Local, NaiveDateTime, Timelike, Weekday};
+use chrono::{Datelike, Duration, Local, NaiveDateTime, Timelike};
+
+use crate::i18n::Lang;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlanMode {
@@ -102,24 +104,13 @@ pub fn format_xp_number(value: u64) -> String {
     out
 }
 
-fn weekday_pt(wd: Weekday) -> &'static str {
-    match wd {
-        Weekday::Mon => "SEG",
-        Weekday::Tue => "TER",
-        Weekday::Wed => "QUA",
-        Weekday::Thu => "QUI",
-        Weekday::Fri => "SEX",
-        Weekday::Sat => "SÁB",
-        Weekday::Sun => "DOM",
-    }
-}
-
 fn build_scenario(
     label: &str,
     xp_per_msg: u64,
     abs_xp_diff: u64,
     has_deadline: bool,
     days_remaining: u32,
+    lang: Lang,
 ) -> ScenarioResult {
     // 1 mensagem válida = 1 minuto (cooldown fixo de 60s)
     let total_messages = if abs_xp_diff == 0 {
@@ -133,7 +124,7 @@ fn build_scenario(
     let (daily_messages, daily_minutes, daily_time_str) = if has_deadline && days_remaining > 0 {
         let d_msgs = total_messages as f64 / days_remaining as f64;
         let d_mins = total_minutes as f64 / days_remaining as f64;
-        let d_str = format!("{} / dia", format_minutes(d_mins, true));
+        let d_str = format!("{} {}", format_minutes(d_mins, true), lang.per_day_suffix());
         (Some(d_msgs), Some(d_mins), Some(d_str))
     } else {
         (None, None, None)
@@ -151,6 +142,7 @@ fn build_scenario(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn calculate_xp_plan(
     username: &str,
     current_level: u32,
@@ -160,11 +152,12 @@ pub fn calculate_xp_plan(
     deadline: Option<NaiveDateTime>,
     now_override: Option<NaiveDateTime>,
     max_schedule_cards: u32,
+    lang: Lang,
 ) -> XPPlan {
     let clean_name = {
         let trimmed = username.trim();
         if trimmed.is_empty() {
-            "Usuário Discord".to_string()
+            lang.default_username().to_string()
         } else {
             trimmed.to_string()
         }
@@ -221,43 +214,46 @@ pub fn calculate_xp_plan(
                 let delta_days = (dl.date() - ref_now.date()).num_days();
                 days_remaining = (delta_days + 1).max(1) as u32;
             }
-            let day_word = if days_remaining == 1 { "dia" } else { "dias" };
-            let mut sub = format!(
-                "Prazo: {:02}/{:02}/{} às {:02}:{:02} • {} {}",
+            subtitle_text = lang.deadline_subtitle(
                 dl.day(),
                 dl.month(),
                 dl.year(),
                 dl.hour(),
                 dl.minute(),
                 days_remaining,
-                day_word
+                deadline_expired,
             );
-            if deadline_expired {
-                sub.push_str(" (prazo vencido)");
-            }
-            subtitle_text = sub;
         } else {
-            subtitle_text = "Sem prazo definido • Ritmo livre".to_string();
+            subtitle_text = lang.no_deadline_subtitle().to_string();
         }
     } else {
-        subtitle_text = "Sem prazo definido • Ritmo livre".to_string();
+        subtitle_text = lang.no_deadline_subtitle().to_string();
     }
 
     let is_regression = mode == PlanMode::Regression;
     let optimistic = build_scenario(
-        if is_regression { "Rápido" } else { "Otimista" },
+        lang.scenario_fast(is_regression),
         25,
         abs_xp_diff,
         deadline_active,
         days_remaining,
+        lang,
     );
-    let medium = build_scenario("Médio", 20, abs_xp_diff, deadline_active, days_remaining);
+    let medium = build_scenario(
+        lang.scenario_medium(),
+        20,
+        abs_xp_diff,
+        deadline_active,
+        days_remaining,
+        lang,
+    );
     let conservative = build_scenario(
-        if is_regression { "Lento" } else { "Conservador" },
+        lang.scenario_slow(is_regression),
         15,
         abs_xp_diff,
         deadline_active,
         days_remaining,
+        lang,
     );
 
     let mut daily_schedule = Vec::new();
@@ -274,7 +270,7 @@ pub fn calculate_xp_plan(
             let d = start_date + Duration::days(idx as i64);
             daily_schedule.push(DailyScheduleItem {
                 day_number: format!("{:02}", d.day()),
-                weekday_abbr: weekday_pt(d.weekday()),
+                weekday_abbr: lang.weekday_abbr(d.weekday()),
                 hours_str: per_day_hours.clone(),
                 messages: per_day_msgs,
                 is_today: idx == 0,
@@ -336,17 +332,25 @@ mod tests {
             .and_hms_opt(23, 50, 0)
             .unwrap();
 
-        let prog = calculate_xp_plan("Alex", 45, 7780, 60, false, None, Some(now), 14);
+        let prog = calculate_xp_plan("Alex", 45, 7780, 60, false, None, Some(now), 14, Lang::Pt);
         assert_eq!(prog.mode, PlanMode::Progression);
         assert!(prog.xp_difference > 0);
         assert_eq!(prog.optimistic.label, "Otimista");
 
-        let reg = calculate_xp_plan("Alex", 50, 2000, 40, true, Some(dl), Some(now), 14);
+        let reg = calculate_xp_plan("Alex", 50, 2000, 40, true, Some(dl), Some(now), 14, Lang::Pt);
         assert_eq!(reg.mode, PlanMode::Regression);
         assert!(reg.xp_difference < 0);
         assert_eq!(reg.days_remaining, 11);
         assert_eq!(reg.daily_schedule.len(), 11);
         assert_eq!(reg.optimistic.label, "Rápido");
+
+        let en_prog = calculate_xp_plan("Alex", 10, 500, 20, true, Some(dl), Some(now), 14, Lang::En);
+        assert_eq!(en_prog.optimistic.label, "Optimistic");
+        assert!(en_prog.medium.daily_time_str.as_deref().unwrap().ends_with("/ day"));
+
+        let es_prog = calculate_xp_plan("Alex", 10, 500, 20, true, Some(dl), Some(now), 14, Lang::Es);
+        assert_eq!(es_prog.optimistic.label, "Optimista");
+        assert!(es_prog.medium.daily_time_str.as_deref().unwrap().ends_with("/ día"));
     }
 
     #[test]

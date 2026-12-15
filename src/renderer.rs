@@ -9,7 +9,8 @@ use tiny_skia::{
     Stroke, Transform,
 };
 
-use crate::math::{format_xp_number, PlanMode, ScenarioResult, XPPlan};
+use crate::i18n::Lang;
+use crate::math::{PlanMode, ScenarioResult, XPPlan};
 
 pub const CANVAS_W: u32 = 1920;
 pub const CANVAS_H: u32 = 1080;
@@ -106,6 +107,7 @@ pub fn render_infographic(
     plan: &XPPlan,
     avatar: Option<&RgbaImage>,
     fonts: &FontPack,
+    lang: Lang,
 ) -> Pixmap {
     let mut pm = Pixmap::new(CANVAS_W, CANVAS_H).expect("1920x1080 pixmap allocation");
     pm.fill(BG_BLACK.to_skia());
@@ -123,27 +125,27 @@ pub fn render_infographic(
     // ---- 1. Header (y = 50..176) ----
     let (eyebrow, title, diff_label, diff_val, verb_msgs) = if is_regression {
         (
-            "PLANO DE REGRESSÃO • MEE6",
-            format!("De volta ao Nível {}", plan.target_level),
-            "XP de excesso",
-            format!("-{} XP", format_xp_number(plan.abs_xp_difference)),
-            "mensagens a desfazer",
+            lang.eyebrow_regression(),
+            lang.title_regression(plan.target_level),
+            lang.diff_label_regression(),
+            format!("-{} XP", lang.format_number(plan.abs_xp_difference)),
+            lang.verb_msgs_regression(),
         )
     } else if is_reached {
         (
-            "META ATINGIDA • MEE6",
-            format!("Nível {} Alcançado", plan.target_level),
-            "XP restante",
+            lang.eyebrow_reached(),
+            lang.title_reached(plan.target_level),
+            lang.diff_label_reached(),
             "0 XP".to_string(),
-            "mensagens válidas",
+            lang.verb_msgs_progression(),
         )
     } else {
         (
-            "PLANO DE PROGRESSÃO • MEE6",
-            format!("Rumo ao Nível {}", plan.target_level),
-            "XP faltante",
-            format!("+{} XP", format_xp_number(plan.abs_xp_difference)),
-            "mensagens válidas",
+            lang.eyebrow_progression(),
+            lang.title_progression(plan.target_level),
+            lang.diff_label_progression(),
+            format!("+{} XP", lang.format_number(plan.abs_xp_difference)),
+            lang.verb_msgs_progression(),
         )
     };
 
@@ -214,8 +216,8 @@ pub fn render_infographic(
     );
 
     let flow_y = av_y + 68.0;
-    let lvl_a = format!("Nível {}", plan.current_level);
-    let lvl_b = format!("Nível {}", plan.target_level);
+    let lvl_a = format!("{} {}", lang.level_word(), plan.current_level);
+    let lvl_b = format!("{} {}", lang.level_word(), plan.target_level);
     let w_a = draw_text(&mut pm, &fonts.semibold, 21.0, id_x, flow_y, &lvl_a, WHITE, 0.0);
     let w_arr = draw_text(
         &mut pm,
@@ -238,11 +240,10 @@ pub fn render_infographic(
         0.0,
     );
 
-    let lvl_sub = format!(
-        "{} / {} XP no nível {}",
-        format_xp_number(plan.current_level_xp),
-        format_xp_number(plan.current_level_max_xp),
-        plan.current_level
+    let lvl_sub = lang.xp_in_level(
+        &lang.format_number(plan.current_level_xp),
+        &lang.format_number(plan.current_level_max_xp),
+        plan.current_level,
     );
     draw_text(
         &mut pm,
@@ -305,14 +306,14 @@ pub fn render_infographic(
         15.0,
         bar_x,
         prog_bottom,
-        "Atual / Alvo XP",
+        lang.current_target_xp(),
         SILVER,
         0.0,
     );
     let xp_ratio = format!(
         "{} / {} XP",
-        format_xp_number(plan.current_total_xp),
-        format_xp_number(plan.target_total_xp)
+        lang.format_number(plan.current_total_xp),
+        lang.format_number(plan.target_total_xp)
     );
     draw_text_right(
         &mut pm,
@@ -334,22 +335,23 @@ pub fn render_infographic(
             .unwrap_or_else(|| plan.medium.total_time_str.clone());
         let d_msgs = plan.medium.daily_messages.unwrap_or(0.0).round() as u64;
         (
-            "RITMO DIÁRIO MÉDIO",
+            lang.hero_daily_eyebrow(),
             daily_str,
             format!(
-                "{} {} • {} msgs/dia",
-                format_xp_number(plan.medium.total_messages),
+                "{} {} • {} {}",
+                lang.format_number(plan.medium.total_messages),
                 verb_msgs,
-                format_xp_number(d_msgs)
+                lang.format_number(d_msgs),
+                lang.per_day_compact()
             ),
         )
     } else {
         (
-            "TEMPO TOTAL MÉDIO",
+            lang.hero_total_eyebrow(),
             plan.medium.total_time_str.clone(),
             format!(
                 "{} {}",
-                format_xp_number(plan.medium.total_messages),
+                lang.format_number(plan.medium.total_messages),
                 verb_msgs
             ),
         )
@@ -405,7 +407,7 @@ pub fn render_infographic(
         15.0,
         hx,
         top_y + top_h - 32.0,
-        "Média de 20 XP por minuto (cooldown de 60s)",
+        lang.hero_footnote(),
         SILVER,
         0.0,
     );
@@ -424,19 +426,11 @@ pub fn render_infographic(
             13.5,
             sched_x + 36.0,
             sched_y + 38.0,
-            "CRONOGRAMA DIÁRIO • RITMO MÉDIO",
+            lang.schedule_header(),
             SILVER,
             1.2,
         );
-        let rem_label = format!(
-            "{} {}",
-            plan.days_remaining,
-            if plan.days_remaining == 1 {
-                "dia restante"
-            } else {
-                "dias restantes"
-            }
-        );
+        let rem_label = lang.days_remaining_label(plan.days_remaining);
         draw_text_right(
             &mut pm,
             &fonts.semibold,
@@ -510,7 +504,7 @@ pub fn render_infographic(
                 -0.3,
             );
             if rows == 1 {
-                let msgs_str = format!("{} msgs", format_xp_number(item.messages));
+                let msgs_str = format!("{} msgs", lang.format_number(item.messages));
                 draw_text(
                     &mut pm,
                     &fonts.regular,
@@ -534,7 +528,7 @@ pub fn render_infographic(
             fill_rounded_rect(&mut pm, tx, ty, tile_w, tile_h, 13.0, TILE_BG);
             stroke_rounded_rect(&mut pm, tx, ty, tile_w, tile_h, 13.0, HAIRLINE, 1.0);
             let top_text_y = ty + (if rows == 1 { 34.0 } else { 25.0 });
-            let more = format!("+{} DIAS", plan.overflow_days);
+            let more = lang.more_days_label(plan.overflow_days);
             draw_text(&mut pm, &fonts.bold, 15.0, tx + 16.0, top_text_y, &more, WHITE, 0.0);
             draw_text(
                 &mut pm,
@@ -542,7 +536,7 @@ pub fn render_infographic(
                 14.0,
                 tx + 16.0,
                 ty + tile_h - 22.0,
-                "Mesmo ritmo",
+                lang.same_pace(),
                 SILVER,
                 0.0,
             );
@@ -562,7 +556,7 @@ pub fn render_infographic(
         13.5,
         bot_x + 36.0,
         bot_y + 38.0,
-        "VARIÁVEIS DE GANHO DE XP • COOLDOWN DE 60 SEGUNDOS",
+        lang.scenarios_header(),
         SILVER,
         1.2,
     );
@@ -582,6 +576,7 @@ pub fn render_infographic(
         bot_y + 58.0,
         is_regression,
         plan.has_deadline,
+        lang,
     );
     draw_line(
         &mut pm,
@@ -603,6 +598,7 @@ pub fn render_infographic(
         bot_y + 58.0,
         is_regression,
         plan.has_deadline,
+        lang,
     );
     draw_line(
         &mut pm,
@@ -624,6 +620,7 @@ pub fn render_infographic(
         bot_y + 58.0,
         is_regression,
         plan.has_deadline,
+        lang,
     );
 
     pm
@@ -640,6 +637,7 @@ fn draw_scenario_col(
     y: f32,
     is_regression: bool,
     has_deadline: bool,
+    lang: Lang,
 ) {
     let sign = if is_regression { "-" } else { "" };
     let pill_label = format!("{} • {}{} XP/msg", sc.label, sign, sc.xp_per_msg);
@@ -651,27 +649,35 @@ fn draw_scenario_col(
     fill_circle(pm, x + 16.0, y + pill_h * 0.5, 4.0, fg);
     draw_text(pm, &fonts.semibold, 15.0, x + 28.0, y + 21.5, &pill_label, fg, 0.0);
 
-    let msgs_fmt = format_xp_number(sc.total_messages);
+    let msgs_fmt = lang.format_number(sc.total_messages);
     let (primary, meta) = if has_deadline {
         let daily_str = sc
             .daily_time_str
             .clone()
             .unwrap_or_else(|| sc.total_time_str.clone());
-        let daily_msgs = format_xp_number(sc.daily_messages.unwrap_or(0.0).round() as u64);
+        let daily_msgs = lang.format_number(sc.daily_messages.unwrap_or(0.0).round() as u64);
         (
             daily_str,
             format!(
-                "Total: {} • {} msgs/dia • {} msgs",
-                sc.total_time_str, daily_msgs, msgs_fmt
+                "Total: {} • {} {} • {} msgs",
+                sc.total_time_str,
+                daily_msgs,
+                lang.per_day_compact(),
+                msgs_fmt
             ),
         )
     } else {
         (
             sc.total_time_str.clone(),
             format!(
-                "{} mensagens válidas • {} min",
+                "{} {} • {} min",
                 msgs_fmt,
-                format_xp_number(sc.total_minutes)
+                if is_regression {
+                    lang.verb_msgs_regression()
+                } else {
+                    lang.verb_msgs_progression()
+                },
+                lang.format_number(sc.total_minutes)
             ),
         )
     };
