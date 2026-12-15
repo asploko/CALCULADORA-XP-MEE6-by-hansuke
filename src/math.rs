@@ -1,0 +1,358 @@
+//! Official MEE6 XP formulas, progression/regression engine, and daily schedule builder.
+
+use chrono::{Datelike, Duration, Local, NaiveDateTime, Timelike, Weekday};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanMode {
+    Progression,
+    Regression,
+    Reached,
+}
+
+#[derive(Debug, Clone)]
+pub struct ScenarioResult {
+    pub label: String,
+    pub xp_per_msg: u64,
+    pub total_messages: u64,
+    pub total_minutes: u64,
+    pub total_time_str: String,
+    pub daily_messages: Option<f64>,
+    pub daily_minutes: Option<f64>,
+    pub daily_time_str: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DailyScheduleItem {
+    pub day_number: String,
+    pub weekday_abbr: &'static str,
+    pub hours_str: String,
+    pub messages: u64,
+    pub is_today: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct XPPlan {
+    pub username: String,
+    pub current_level: u32,
+    pub current_level_xp: u64,
+    pub current_level_max_xp: u64,
+    pub target_level: u32,
+
+    pub current_total_xp: u64,
+    pub target_total_xp: u64,
+    pub xp_difference: i64,
+    pub abs_xp_difference: u64,
+    pub mode: PlanMode,
+
+    pub progress_ratio: f64,
+    pub progress_percent: f64,
+
+    pub has_deadline: bool,
+    pub deadline_expired: bool,
+    pub days_remaining: u32,
+    pub subtitle_text: String,
+
+    pub optimistic: ScenarioResult,
+    pub medium: ScenarioResult,
+    pub conservative: ScenarioResult,
+
+    pub daily_schedule: Vec<DailyScheduleItem>,
+    pub overflow_days: u32,
+}
+
+/// XP necessário para upar do nível `n` para `n + 1`:
+/// `xp_nivel(n) = 5 * (n^2) + 50 * n + 100`
+pub fn xp_for_level(level: u32) -> u64 {
+    let n = level as u64;
+    5 * n * n + 50 * n + 100
+}
+
+/// XP total acumulado até o início do nível `L`:
+/// `xp_total(L) = (5 / 6) * L * (2 * L^2 + 27 * L + 91)`
+pub fn xp_total_at_level(level: u32) -> u64 {
+    let l = level as u128;
+    ((5 * l * (2 * l * l + 27 * l + 91)) / 6) as u64
+}
+
+/// Formata minutos como `Xh Ym` (ou `Xh` quando `compact_zero_min` e minutos == 0).
+pub fn format_minutes(total_minutes: f64, compact_zero_min: bool) -> String {
+    let rounded = total_minutes.round().max(0.0) as u64;
+    let hours = rounded / 60;
+    let mins = rounded % 60;
+    if hours == 0 {
+        format!("{mins}m")
+    } else if compact_zero_min && mins == 0 {
+        format!("{hours}h")
+    } else {
+        format!("{hours}h {mins:02}m")
+    }
+}
+
+/// Formata inteiro com separador de milhar por ponto (padrão pt-BR).
+pub fn format_xp_number(value: u64) -> String {
+    let s = value.to_string();
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (idx, &b) in bytes.iter().enumerate() {
+        if idx > 0 && (bytes.len() - idx) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(b as char);
+    }
+    out
+}
+
+fn weekday_pt(wd: Weekday) -> &'static str {
+    match wd {
+        Weekday::Mon => "SEG",
+        Weekday::Tue => "TER",
+        Weekday::Wed => "QUA",
+        Weekday::Thu => "QUI",
+        Weekday::Fri => "SEX",
+        Weekday::Sat => "SÁB",
+        Weekday::Sun => "DOM",
+    }
+}
+
+fn build_scenario(
+    label: &str,
+    xp_per_msg: u64,
+    abs_xp_diff: u64,
+    has_deadline: bool,
+    days_remaining: u32,
+) -> ScenarioResult {
+    // 1 mensagem válida = 1 minuto (cooldown fixo de 60s)
+    let total_messages = if abs_xp_diff == 0 {
+        0
+    } else {
+        abs_xp_diff.div_ceil(xp_per_msg)
+    };
+    let total_minutes = total_messages;
+    let total_time_str = format_minutes(total_minutes as f64, false);
+
+    let (daily_messages, daily_minutes, daily_time_str) = if has_deadline && days_remaining > 0 {
+        let d_msgs = total_messages as f64 / days_remaining as f64;
+        let d_mins = total_minutes as f64 / days_remaining as f64;
+        let d_str = format!("{} / dia", format_minutes(d_mins, true));
+        (Some(d_msgs), Some(d_mins), Some(d_str))
+    } else {
+        (None, None, None)
+    };
+
+    ScenarioResult {
+        label: label.to_string(),
+        xp_per_msg,
+        total_messages,
+        total_minutes,
+        total_time_str,
+        daily_messages,
+        daily_minutes,
+        daily_time_str,
+    }
+}
+
+pub fn calculate_xp_plan(
+    username: &str,
+    current_level: u32,
+    current_level_xp: u64,
+    target_level: u32,
+    has_deadline: bool,
+    deadline: Option<NaiveDateTime>,
+    now_override: Option<NaiveDateTime>,
+    max_schedule_cards: u32,
+) -> XPPlan {
+    let clean_name = {
+        let trimmed = username.trim();
+        if trimmed.is_empty() {
+            "Usuário Discord".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    };
+
+    let current_level_max_xp = xp_for_level(current_level);
+    let clamped_xp = current_level_xp.min(current_level_max_xp);
+
+    let current_total_xp = xp_total_at_level(current_level) + clamped_xp;
+    let target_total_xp = xp_total_at_level(target_level);
+    let xp_difference = target_total_xp as i64 - current_total_xp as i64;
+    let abs_xp_diff = xp_difference.unsigned_abs();
+
+    let mode = if xp_difference > 0 {
+        PlanMode::Progression
+    } else if xp_difference < 0 {
+        PlanMode::Regression
+    } else {
+        PlanMode::Reached
+    };
+
+    let ratio = match mode {
+        PlanMode::Progression => {
+            if target_total_xp > 0 {
+                (current_total_xp as f64 / target_total_xp as f64).clamp(0.0, 1.0)
+            } else {
+                1.0
+            }
+        }
+        PlanMode::Regression => {
+            if current_total_xp > 0 {
+                (target_total_xp as f64 / current_total_xp as f64).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        }
+        PlanMode::Reached => 1.0,
+    };
+    let progress_percent = (ratio * 1000.0).round() / 10.0;
+
+    let ref_now = now_override.unwrap_or_else(|| Local::now().naive_local());
+    let mut deadline_active = false;
+    let mut deadline_expired = false;
+    let mut days_remaining: u32 = 0;
+    let subtitle_text: String;
+
+    if has_deadline {
+        if let Some(dl) = deadline {
+            deadline_active = true;
+            if dl <= ref_now {
+                deadline_expired = true;
+                days_remaining = 1;
+            } else {
+                let delta_days = (dl.date() - ref_now.date()).num_days();
+                days_remaining = (delta_days + 1).max(1) as u32;
+            }
+            let day_word = if days_remaining == 1 { "dia" } else { "dias" };
+            let mut sub = format!(
+                "Prazo: {:02}/{:02}/{} às {:02}:{:02} • {} {}",
+                dl.day(),
+                dl.month(),
+                dl.year(),
+                dl.hour(),
+                dl.minute(),
+                days_remaining,
+                day_word
+            );
+            if deadline_expired {
+                sub.push_str(" (prazo vencido)");
+            }
+            subtitle_text = sub;
+        } else {
+            subtitle_text = "Sem prazo definido • Ritmo livre".to_string();
+        }
+    } else {
+        subtitle_text = "Sem prazo definido • Ritmo livre".to_string();
+    }
+
+    let is_regression = mode == PlanMode::Regression;
+    let optimistic = build_scenario(
+        if is_regression { "Rápido" } else { "Otimista" },
+        25,
+        abs_xp_diff,
+        deadline_active,
+        days_remaining,
+    );
+    let medium = build_scenario("Médio", 20, abs_xp_diff, deadline_active, days_remaining);
+    let conservative = build_scenario(
+        if is_regression { "Lento" } else { "Conservador" },
+        15,
+        abs_xp_diff,
+        deadline_active,
+        days_remaining,
+    );
+
+    let mut daily_schedule = Vec::new();
+    let mut overflow_days = 0;
+
+    if deadline_active && days_remaining > 0 {
+        let per_day_msgs = medium.daily_messages.unwrap_or(0.0).ceil() as u64;
+        let per_day_hours = format_minutes(medium.daily_minutes.unwrap_or(0.0), true);
+        let visible = days_remaining.min(max_schedule_cards);
+        overflow_days = days_remaining.saturating_sub(visible);
+
+        let start_date = ref_now.date();
+        for idx in 0..visible {
+            let d = start_date + Duration::days(idx as i64);
+            daily_schedule.push(DailyScheduleItem {
+                day_number: format!("{:02}", d.day()),
+                weekday_abbr: weekday_pt(d.weekday()),
+                hours_str: per_day_hours.clone(),
+                messages: per_day_msgs,
+                is_today: idx == 0,
+            });
+        }
+    }
+
+    XPPlan {
+        username: clean_name,
+        current_level,
+        current_level_xp: clamped_xp,
+        current_level_max_xp,
+        target_level,
+        current_total_xp,
+        target_total_xp,
+        xp_difference,
+        abs_xp_difference: abs_xp_diff,
+        mode,
+        progress_ratio: ratio,
+        progress_percent,
+        has_deadline: deadline_active,
+        deadline_expired,
+        days_remaining,
+        subtitle_text,
+        optimistic,
+        medium,
+        conservative,
+        daily_schedule,
+        overflow_days,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::NaiveDate;
+
+    #[test]
+    fn test_official_mee6_formulas() {
+        assert_eq!(xp_for_level(0), 100);
+        assert_eq!(xp_for_level(1), 155);
+        assert_eq!(xp_for_level(10), 1100);
+
+        let mut running = 0u64;
+        for lvl in 0..150 {
+            assert_eq!(xp_total_at_level(lvl), running);
+            running += xp_for_level(lvl);
+        }
+    }
+
+    #[test]
+    fn test_progression_and_regression_modes() {
+        let now = NaiveDate::from_ymd_opt(2026, 12, 15)
+            .unwrap()
+            .and_hms_opt(10, 0, 0)
+            .unwrap();
+        let dl = NaiveDate::from_ymd_opt(2026, 12, 25)
+            .unwrap()
+            .and_hms_opt(23, 50, 0)
+            .unwrap();
+
+        let prog = calculate_xp_plan("Alex", 45, 7780, 60, false, None, Some(now), 14);
+        assert_eq!(prog.mode, PlanMode::Progression);
+        assert!(prog.xp_difference > 0);
+        assert_eq!(prog.optimistic.label, "Otimista");
+
+        let reg = calculate_xp_plan("Alex", 50, 2000, 40, true, Some(dl), Some(now), 14);
+        assert_eq!(reg.mode, PlanMode::Regression);
+        assert!(reg.xp_difference < 0);
+        assert_eq!(reg.days_remaining, 11);
+        assert_eq!(reg.daily_schedule.len(), 11);
+        assert_eq!(reg.optimistic.label, "Rápido");
+    }
+
+    #[test]
+    fn test_format_helpers() {
+        assert_eq!(format_xp_number(1234567), "1.234.567");
+        assert_eq!(format_minutes(300.0, true), "5h");
+        assert_eq!(format_minutes(23709.0, false), "395h 09m");
+    }
+}
