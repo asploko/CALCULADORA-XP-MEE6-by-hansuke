@@ -64,9 +64,6 @@ pub struct Mee6PlannerApp {
     ocr_rx: Option<Receiver<RankOcrResult>>,
     ocr_busy: bool,
 
-    // Ctrl+V edge detection (bypasses egui-winit swallowing Ctrl+V for images)
-    prev_ctrl_v: bool,
-
     // Status bar feedback
     status_msg: String,
 }
@@ -119,7 +116,6 @@ impl Mee6PlannerApp {
             dirty: true,
             ocr_rx: None,
             ocr_busy: false,
-            prev_ctrl_v: false,
             status_msg: initial_status,
         }
     }
@@ -286,29 +282,14 @@ impl Mee6PlannerApp {
         }
     }
 
-    fn detect_ctrl_v(&mut self, ctx: &egui::Context) -> bool {
-        let focused = ctx.input(|i| i.focused);
-        if !focused {
-            self.prev_ctrl_v = false;
+    fn detect_ctrl_v(&self, ctx: &egui::Context) -> bool {
+        if self.ocr_busy || !ctx.input(|i| i.focused) {
             return false;
         }
-
-        let ctrl_held = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
-        if ctrl_held {
-            // Keep responsive while Ctrl is held so V key-down is detected immediately
-            ctx.request_repaint_after(std::time::Duration::from_millis(40));
-        }
-
-        // 1. Direct Win32 key state check (egui-winit 0.29 swallows Ctrl+V key-down when clipboard has an image)
-        let win_ctrl_v = is_win_ctrl_v_pressed();
-        let rising_edge = win_ctrl_v && !self.prev_ctrl_v;
-        self.prev_ctrl_v = win_ctrl_v;
-        if rising_edge {
-            return true;
-        }
-
-        // 2. Backup: egui key-release for V while Ctrl is held (catches ultra-fast taps)
-        let key_release_v = ctx.input(|i| {
+        // Pure egui event detection (no Win32 keyboard hooks/polling):
+        // egui-winit 0.29 consumes Ctrl+V key-down when clipboard holds an image,
+        // so we trigger cleanly on Key::V release while Ctrl/Cmd is held (or Key::V press if forwarded).
+        ctx.input(|i| {
             i.events.iter().any(|ev| {
                 matches!(
                     ev,
@@ -320,8 +301,7 @@ impl Mee6PlannerApp {
                     } if modifiers.ctrl || modifiers.command
                 )
             })
-        });
-        key_release_v && !self.ocr_busy
+        })
     }
 
     fn import_print_dialog(&mut self) {
@@ -1125,21 +1105,6 @@ impl eframe::App for Mee6PlannerApp {
             );
         }
     }
-}
-
-#[cfg(target_os = "windows")]
-fn is_win_ctrl_v_pressed() -> bool {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_V};
-    unsafe {
-        let ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
-        let v = (GetAsyncKeyState(VK_V.0 as i32) as u16 & 0x8000) != 0;
-        ctrl && v
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn is_win_ctrl_v_pressed() -> bool {
-    false
 }
 
 fn section_card(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
