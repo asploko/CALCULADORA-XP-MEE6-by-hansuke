@@ -24,7 +24,8 @@
 
 ## Download
 
-Baixe o executável `CALCULADORA-XP-MEE6-by-hansuke.exe` na aba **[Releases](../../releases)**.
+- **[Download direto — `CALCULADORA-XP-MEE6-by-hansuke.exe` (Última versão)](https://github.com/ASPLOKO/CALCULADORA-XP-MEE6-by-hansuke/releases/latest/download/CALCULADORA-XP-MEE6-by-hansuke.exe)**
+- Ou acesse todas as versões na aba **[Releases](https://github.com/ASPLOKO/CALCULADORA-XP-MEE6-by-hansuke/releases)**
 
 ## Compilar do código-fonte (Windows)
 
