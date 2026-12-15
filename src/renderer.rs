@@ -11,6 +11,7 @@ use tiny_skia::{
 
 use crate::i18n::Lang;
 use crate::math::{PlanMode, ScenarioResult, XPPlan};
+use crate::theme::{ChartPalette, ChartTheme};
 
 pub const CANVAS_W: u32 = 1920;
 pub const CANVAS_H: u32 = 1080;
@@ -79,28 +80,14 @@ fn load_first_font_bytes(candidates: &[&str]) -> Result<Vec<u8>, String> {
 struct RgbaColor(u8, u8, u8, u8);
 
 impl RgbaColor {
+    fn from_tuple(t: (u8, u8, u8, u8)) -> Self {
+        Self(t.0, t.1, t.2, t.3)
+    }
+
     fn to_skia(self) -> Color {
         Color::from_rgba8(self.0, self.1, self.2, self.3)
     }
 }
-
-const BG_BLACK: RgbaColor = RgbaColor(0, 0, 0, 255);
-const CARD_BG: RgbaColor = RgbaColor(17, 17, 17, 255);
-const TILE_BG: RgbaColor = RgbaColor(24, 24, 26, 255);
-const TILE_TODAY_BG: RgbaColor = RgbaColor(28, 28, 31, 255);
-const TRACK_BG: RgbaColor = RgbaColor(36, 36, 38, 255);
-const HAIRLINE: RgbaColor = RgbaColor(255, 255, 255, 20);
-const HAIRLINE_STRONG: RgbaColor = RgbaColor(255, 255, 255, 38);
-
-const WHITE: RgbaColor = RgbaColor(255, 255, 255, 255);
-const TEXT_SOFT: RgbaColor = RgbaColor(229, 229, 234, 255);
-const SILVER: RgbaColor = RgbaColor(142, 142, 147, 255);
-const MUTED: RgbaColor = RgbaColor(99, 99, 102, 255);
-
-const APPLE_BLUE: RgbaColor = RgbaColor(10, 132, 255, 255);
-const APPLE_RED: RgbaColor = RgbaColor(255, 69, 58, 255);
-const APPLE_GREEN: RgbaColor = RgbaColor(48, 209, 88, 255);
-const APPLE_ORANGE: RgbaColor = RgbaColor(255, 159, 10, 255);
 
 /// Render the full 1920x1080 Apple Bento Grid infographic into a `tiny_skia::Pixmap`.
 pub fn render_infographic(
@@ -108,18 +95,37 @@ pub fn render_infographic(
     avatar: Option<&RgbaImage>,
     fonts: &FontPack,
     lang: Lang,
+    theme: ChartTheme,
 ) -> Pixmap {
+    let pal: ChartPalette = theme.palette();
+    let bg_color = RgbaColor::from_tuple(pal.bg);
+    let card_bg = RgbaColor::from_tuple(pal.card);
+    let tile_bg = RgbaColor::from_tuple(pal.tile);
+    let tile_today_bg = RgbaColor::from_tuple(pal.tile_today);
+    let track_bg = RgbaColor::from_tuple(pal.track);
+    let avatar_bg = RgbaColor::from_tuple(pal.avatar_bg);
+    let hairline = RgbaColor::from_tuple(pal.hairline);
+    let hairline_strong = RgbaColor::from_tuple(pal.hairline_strong);
+    let white = RgbaColor::from_tuple(pal.text_primary);
+    let text_soft = RgbaColor::from_tuple(pal.text_soft);
+    let silver = RgbaColor::from_tuple(pal.text_secondary);
+    let muted = RgbaColor::from_tuple(pal.text_muted);
+    let apple_blue = RgbaColor::from_tuple(pal.blue);
+    let apple_red = RgbaColor::from_tuple(pal.red);
+    let apple_green = RgbaColor::from_tuple(pal.green);
+    let apple_orange = RgbaColor::from_tuple(pal.orange);
+
     let mut pm = Pixmap::new(CANVAS_W, CANVAS_H).expect("1920x1080 pixmap allocation");
-    pm.fill(BG_BLACK.to_skia());
+    pm.fill(bg_color.to_skia());
 
     let is_regression = plan.mode == PlanMode::Regression;
     let is_reached = plan.mode == PlanMode::Reached;
     let accent = if is_regression {
-        APPLE_RED
+        apple_red
     } else if is_reached {
-        APPLE_GREEN
+        apple_green
     } else {
-        APPLE_BLUE
+        apple_blue
     };
 
     // ---- 1. Header (y = 50..176) ----
@@ -150,7 +156,7 @@ pub fn render_infographic(
     };
 
     draw_text(&mut pm, &fonts.bold, 15.0, 68.0, 68.0, eyebrow, accent, 1.4);
-    draw_text(&mut pm, &fonts.bold, 54.0, 66.0, 128.0, &title, WHITE, -0.8);
+    draw_text(&mut pm, &fonts.bold, 54.0, 66.0, 128.0, &title, white, -0.8);
     draw_text(
         &mut pm,
         &fonts.regular,
@@ -158,7 +164,7 @@ pub fn render_infographic(
         68.0,
         162.0,
         &plan.subtitle_text,
-        SILVER,
+        silver,
         0.0,
     );
 
@@ -170,8 +176,8 @@ pub fn render_infographic(
     let badge_h = 40.0;
     let badge_x = 1856.0 - badge_w;
     let badge_y = 124.0;
-    fill_rounded_rect(&mut pm, badge_x, badge_y, badge_w, badge_h, 20.0, CARD_BG);
-    stroke_rounded_rect(&mut pm, badge_x, badge_y, badge_w, badge_h, 20.0, HAIRLINE, 1.0);
+    fill_rounded_rect(&mut pm, badge_x, badge_y, badge_w, badge_h, 20.0, card_bg);
+    stroke_rounded_rect(&mut pm, badge_x, badge_y, badge_w, badge_h, 20.0, hairline, 1.0);
     draw_embedded_logo(&mut pm, badge_x + 12.0, badge_y + 8.0, logo_sz);
     draw_text(
         &mut pm,
@@ -180,7 +186,7 @@ pub fn render_infographic(
         badge_x + 12.0 + logo_sz as f32 + 10.0,
         badge_y + 25.0,
         badge_text,
-        SILVER,
+        silver,
         0.0,
     );
 
@@ -192,14 +198,25 @@ pub fn render_infographic(
     let right_x = left_x + left_w + 24.0;
     let right_w = 1856.0 - right_x;
 
-    draw_bento_card(&mut pm, left_x, top_y, left_w, top_h);
-    draw_bento_card(&mut pm, right_x, top_y, right_w, top_h);
+    draw_bento_card(&mut pm, left_x, top_y, left_w, top_h, card_bg, hairline);
+    draw_bento_card(&mut pm, right_x, top_y, right_w, top_h, card_bg, hairline);
 
     // -- Profile Card Content --
     let avatar_size: u32 = if plan.has_deadline { 88 } else { 108 };
     let av_x = left_x + 36.0;
     let av_y = top_y + 34.0;
-    draw_avatar(&mut pm, avatar, &plan.username, av_x, av_y, avatar_size, fonts);
+    draw_avatar(
+        &mut pm,
+        avatar,
+        &plan.username,
+        av_x,
+        av_y,
+        avatar_size,
+        fonts,
+        avatar_bg,
+        hairline_strong,
+        white,
+    );
 
     let id_x = av_x + avatar_size as f32 + 24.0;
     let id_max_w = (left_x + left_w - 36.0) - id_x;
@@ -211,14 +228,14 @@ pub fn render_infographic(
         id_x,
         av_y + 36.0,
         &display_name,
-        WHITE,
+        white,
         -0.5,
     );
 
     let flow_y = av_y + 68.0;
     let lvl_a = format!("{} {}", lang.level_word(), plan.current_level);
     let lvl_b = format!("{} {}", lang.level_word(), plan.target_level);
-    let w_a = draw_text(&mut pm, &fonts.semibold, 21.0, id_x, flow_y, &lvl_a, WHITE, 0.0);
+    let w_a = draw_text(&mut pm, &fonts.semibold, 21.0, id_x, flow_y, &lvl_a, white, 0.0);
     let w_arr = draw_text(
         &mut pm,
         &fonts.bold,
@@ -236,7 +253,7 @@ pub fn render_infographic(
         id_x + w_a + 12.0 + w_arr + 12.0,
         flow_y,
         &lvl_b,
-        WHITE,
+        white,
         0.0,
     );
 
@@ -252,7 +269,7 @@ pub fn render_infographic(
         id_x,
         flow_y + 26.0,
         &lvl_sub,
-        MUTED,
+        muted,
         0.0,
     );
 
@@ -269,7 +286,7 @@ pub fn render_infographic(
         bar_x,
         bar_y - 16.0,
         diff_label,
-        SILVER,
+        silver,
         0.0,
     );
     draw_text(
@@ -279,7 +296,7 @@ pub fn render_infographic(
         bar_x + lbl_w + 12.0,
         bar_y - 15.0,
         &diff_val,
-        WHITE,
+        white,
         -0.3,
     );
     let pct_text = format!("{:.1}%", plan.progress_percent);
@@ -294,7 +311,7 @@ pub fn render_infographic(
     );
 
     // Track + Fill
-    fill_rounded_rect(&mut pm, bar_x, bar_y, bar_w, 11.0, 5.5, TRACK_BG);
+    fill_rounded_rect(&mut pm, bar_x, bar_y, bar_w, 11.0, 5.5, track_bg);
     let fill_w = (bar_w * (plan.progress_ratio as f32)).clamp(0.0, bar_w);
     if fill_w >= 4.0 {
         fill_rounded_rect(&mut pm, bar_x, bar_y, fill_w, 11.0, 5.5, accent);
@@ -307,7 +324,7 @@ pub fn render_infographic(
         bar_x,
         prog_bottom,
         lang.current_target_xp(),
-        SILVER,
+        silver,
         0.0,
     );
     let xp_ratio = format!(
@@ -322,7 +339,7 @@ pub fn render_infographic(
         bar_x + bar_w,
         prog_bottom,
         &xp_ratio,
-        TEXT_SOFT,
+        text_soft,
     );
 
     // -- Hero Card Content --
@@ -364,7 +381,7 @@ pub fn render_infographic(
         hx,
         top_y + 44.0,
         hero_eyebrow,
-        SILVER,
+        silver,
         1.2,
     );
 
@@ -377,7 +394,7 @@ pub fn render_infographic(
         hx,
         hero_mid_y + 8.0,
         &hero_value,
-        WHITE,
+        white,
         -2.2,
     );
     draw_text(
@@ -387,7 +404,7 @@ pub fn render_infographic(
         hx,
         hero_mid_y + 48.0,
         &hero_sub,
-        TEXT_SOFT,
+        text_soft,
         0.0,
     );
 
@@ -398,7 +415,7 @@ pub fn render_infographic(
         foot_line_y,
         right_x + right_w - 36.0,
         foot_line_y,
-        HAIRLINE,
+        hairline,
         1.0,
     );
     draw_text(
@@ -408,7 +425,7 @@ pub fn render_infographic(
         hx,
         top_y + top_h - 32.0,
         lang.hero_footnote(),
-        SILVER,
+        silver,
         0.0,
     );
 
@@ -418,7 +435,7 @@ pub fn render_infographic(
         let sched_h = 232.0;
         let sched_x = 64.0;
         let sched_w = 1792.0;
-        draw_bento_card(&mut pm, sched_x, sched_y, sched_w, sched_h);
+        draw_bento_card(&mut pm, sched_x, sched_y, sched_w, sched_h, card_bg, hairline);
 
         draw_text(
             &mut pm,
@@ -427,7 +444,7 @@ pub fn render_infographic(
             sched_x + 36.0,
             sched_y + 38.0,
             lang.schedule_header(),
-            SILVER,
+            silver,
             1.2,
         );
         let rem_label = lang.days_remaining_label(plan.days_remaining);
@@ -438,7 +455,7 @@ pub fn render_infographic(
             sched_x + sched_w - 36.0,
             sched_y + 38.0,
             &rem_label,
-            SILVER,
+            silver,
         );
 
         let total_tiles = plan.daily_schedule.len() + usize::from(plan.overflow_days > 0);
@@ -458,11 +475,11 @@ pub fn render_infographic(
             let tx = grid_x + col as f32 * (tile_w + gap);
             let ty = grid_y + row as f32 * (tile_h + gap);
 
-            let bg = if item.is_today { TILE_TODAY_BG } else { TILE_BG };
+            let bg = if item.is_today { tile_today_bg } else { tile_bg };
             let border = if item.is_today {
-                HAIRLINE_STRONG
+                hairline_strong
             } else {
-                HAIRLINE
+                hairline
             };
             fill_rounded_rect(&mut pm, tx, ty, tile_w, tile_h, 13.0, bg);
             stroke_rounded_rect(&mut pm, tx, ty, tile_w, tile_h, 13.0, border, 1.0);
@@ -476,7 +493,7 @@ pub fn render_infographic(
                 tx + pad_x,
                 top_text_y,
                 &item.day_number,
-                WHITE,
+                white,
                 0.0,
             );
             draw_text(
@@ -486,7 +503,7 @@ pub fn render_infographic(
                 tx + pad_x + dw + 7.0,
                 top_text_y,
                 item.weekday_abbr,
-                SILVER,
+                silver,
                 0.5,
             );
             // Small accent indicator dot
@@ -500,7 +517,7 @@ pub fn render_infographic(
                 tx + pad_x,
                 hrs_y,
                 &item.hours_str,
-                WHITE,
+                white,
                 -0.3,
             );
             if rows == 1 {
@@ -512,7 +529,7 @@ pub fn render_infographic(
                     tx + pad_x,
                     ty + tile_h - 18.0,
                     &msgs_str,
-                    SILVER,
+                    silver,
                     0.0,
                 );
             }
@@ -525,11 +542,11 @@ pub fn render_infographic(
             let tx = grid_x + col as f32 * (tile_w + gap);
             let ty = grid_y + row as f32 * (tile_h + gap);
 
-            fill_rounded_rect(&mut pm, tx, ty, tile_w, tile_h, 13.0, TILE_BG);
-            stroke_rounded_rect(&mut pm, tx, ty, tile_w, tile_h, 13.0, HAIRLINE, 1.0);
+            fill_rounded_rect(&mut pm, tx, ty, tile_w, tile_h, 13.0, tile_bg);
+            stroke_rounded_rect(&mut pm, tx, ty, tile_w, tile_h, 13.0, hairline, 1.0);
             let top_text_y = ty + (if rows == 1 { 34.0 } else { 25.0 });
             let more = lang.more_days_label(plan.overflow_days);
-            draw_text(&mut pm, &fonts.bold, 15.0, tx + 16.0, top_text_y, &more, WHITE, 0.0);
+            draw_text(&mut pm, &fonts.bold, 15.0, tx + 16.0, top_text_y, &more, white, 0.0);
             draw_text(
                 &mut pm,
                 &fonts.regular,
@@ -537,7 +554,7 @@ pub fn render_infographic(
                 tx + 16.0,
                 ty + tile_h - 22.0,
                 lang.same_pace(),
-                SILVER,
+                silver,
                 0.0,
             );
         }
@@ -548,7 +565,7 @@ pub fn render_infographic(
     let bot_h = 212.0;
     let bot_x = 64.0;
     let bot_w = 1792.0;
-    draw_bento_card(&mut pm, bot_x, bot_y, bot_w, bot_h);
+    draw_bento_card(&mut pm, bot_x, bot_y, bot_w, bot_h, card_bg, hairline);
 
     draw_text(
         &mut pm,
@@ -557,21 +574,24 @@ pub fn render_infographic(
         bot_x + 36.0,
         bot_y + 38.0,
         lang.scenarios_header(),
-        SILVER,
+        silver,
         1.2,
     );
 
     let inner_x = bot_x + 36.0;
     let inner_w = bot_w - 72.0;
     let col_w = inner_w / 3.0;
-    let med_color = if is_regression { APPLE_RED } else { APPLE_BLUE };
+    let med_color = if is_regression { apple_red } else { apple_blue };
+    let pa = pal.pill_alpha;
 
     draw_scenario_col(
         &mut pm,
         fonts,
         &plan.optimistic,
-        APPLE_GREEN,
-        RgbaColor(48, 209, 88, 36),
+        apple_green,
+        RgbaColor(apple_green.0, apple_green.1, apple_green.2, pa),
+        white,
+        silver,
         inner_x,
         bot_y + 58.0,
         is_regression,
@@ -584,7 +604,7 @@ pub fn render_infographic(
         bot_y + 62.0,
         inner_x + col_w - 16.0,
         bot_y + bot_h - 28.0,
-        HAIRLINE,
+        hairline,
         1.0,
     );
 
@@ -593,7 +613,9 @@ pub fn render_infographic(
         fonts,
         &plan.medium,
         med_color,
-        RgbaColor(med_color.0, med_color.1, med_color.2, 36),
+        RgbaColor(med_color.0, med_color.1, med_color.2, pa),
+        white,
+        silver,
         inner_x + col_w + 16.0,
         bot_y + 58.0,
         is_regression,
@@ -606,7 +628,7 @@ pub fn render_infographic(
         bot_y + 62.0,
         inner_x + col_w * 2.0 - 16.0,
         bot_y + bot_h - 28.0,
-        HAIRLINE,
+        hairline,
         1.0,
     );
 
@@ -614,8 +636,10 @@ pub fn render_infographic(
         &mut pm,
         fonts,
         &plan.conservative,
-        APPLE_ORANGE,
-        RgbaColor(255, 159, 10, 36),
+        apple_orange,
+        RgbaColor(apple_orange.0, apple_orange.1, apple_orange.2, pa),
+        white,
+        silver,
         inner_x + col_w * 2.0 + 16.0,
         bot_y + 58.0,
         is_regression,
@@ -633,6 +657,8 @@ fn draw_scenario_col(
     sc: &ScenarioResult,
     fg: RgbaColor,
     pill_bg: RgbaColor,
+    primary_text: RgbaColor,
+    secondary_text: RgbaColor,
     x: f32,
     y: f32,
     is_regression: bool,
@@ -682,8 +708,8 @@ fn draw_scenario_col(
         )
     };
 
-    draw_text(pm, &fonts.bold, 42.0, x, y + 86.0, &primary, WHITE, -1.0);
-    draw_text(pm, &fonts.regular, 15.5, x, y + 116.0, &meta, SILVER, 0.0);
+    draw_text(pm, &fonts.bold, 42.0, x, y + 86.0, &primary, primary_text, -1.0);
+    draw_text(pm, &fonts.regular, 15.5, x, y + 116.0, &meta, secondary_text, 0.0);
 }
 
 fn draw_embedded_logo(pm: &mut Pixmap, x: f32, y: f32, size: u32) {
@@ -713,6 +739,7 @@ fn draw_embedded_logo(pm: &mut Pixmap, x: f32, y: f32, size: u32) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_avatar(
     pm: &mut Pixmap,
     avatar: Option<&RgbaImage>,
@@ -721,6 +748,9 @@ fn draw_avatar(
     y: f32,
     size: u32,
     fonts: &FontPack,
+    avatar_bg: RgbaColor,
+    ring_color: RgbaColor,
+    initials_color: RgbaColor,
 ) {
     let r = size as f32 * 0.5;
     let cx = x + r;
@@ -752,10 +782,10 @@ fn draw_avatar(
                 None,
             );
         }
-        stroke_circle(pm, cx, cy, r, HAIRLINE_STRONG, 1.5);
+        stroke_circle(pm, cx, cy, r, ring_color, 1.5);
     } else {
-        fill_circle(pm, cx, cy, r, RgbaColor(28, 28, 30, 255));
-        stroke_circle(pm, cx, cy, r, HAIRLINE_STRONG, 1.5);
+        fill_circle(pm, cx, cy, r, avatar_bg);
+        stroke_circle(pm, cx, cy, r, ring_color, 1.5);
         let initials = extract_initials(username);
         draw_text_centered(
             pm,
@@ -764,7 +794,7 @@ fn draw_avatar(
             cx,
             cy + size as f32 * 0.12,
             &initials,
-            WHITE,
+            initials_color,
         );
     }
 }
@@ -797,9 +827,17 @@ pub fn pixmap_to_straight_rgba(pm: &Pixmap) -> Vec<u8> {
 
 // ---- Vector Primitives ----
 
-fn draw_bento_card(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32) {
-    fill_rounded_rect(pm, x, y, w, h, 20.0, CARD_BG);
-    stroke_rounded_rect(pm, x, y, w, h, 20.0, HAIRLINE, 1.0);
+fn draw_bento_card(
+    pm: &mut Pixmap,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    card_bg: RgbaColor,
+    hairline: RgbaColor,
+) {
+    fill_rounded_rect(pm, x, y, w, h, 20.0, card_bg);
+    stroke_rounded_rect(pm, x, y, w, h, 20.0, hairline, 1.0);
 }
 
 fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Option<tiny_skia::Path> {

@@ -380,13 +380,67 @@ pub fn make_circular_avatar(src: &RgbaImage, output_size: u32) -> RgbaImage {
     resized
 }
 
-/// Crop the circular avatar located on the left side of a MEE6 `/rank` screenshot.
+/// Detect and crop the circular avatar on the left side of a MEE6 `/rank` screenshot.
+/// Uses foreground-vs-card-background detection anchored on the clean left/vertical edges
+/// so the avatar stays perfectly centered even with varying screenshot crops or status dots.
 pub fn extract_mee6_avatar(card: &RgbaImage, output_size: u32) -> RgbaImage {
     let (w, h) = card.dimensions();
-    // Standard MEE6 /rank card places the circular avatar around cx=14.5% w, cy=50% h, r=28.5% h
-    let cx = (w as f32 * 0.145).round() as i32;
-    let cy = (h as f32 * 0.50).round() as i32;
-    let r = (h as f32 * 0.285).round().max(16.0) as i32;
+    let mut cx = (w as f32 * 0.150).round() as i32;
+    let mut cy = (h as f32 * 0.500).round() as i32;
+    let mut r = (h as f32 * 0.360).round().max(16.0) as i32;
+
+    if w >= 120 && h >= 60 {
+        // Sample the uniform inner card background between the avatar and RANK text
+        let bg_x = ((w as f32 * 0.27).round() as u32).min(w - 1);
+        let bg_y = ((h as f32 * 0.18).round() as u32).min(h - 1);
+        let bg = card.get_pixel(bg_x, bg_y).0;
+
+        let roi_x1 = (w as f32 * 0.02).floor() as u32;
+        let roi_x2 = ((w as f32 * 0.29).ceil() as u32).min(w);
+        let roi_y1 = (h as f32 * 0.08).floor() as u32;
+        let roi_y2 = ((h as f32 * 0.92).ceil() as u32).min(h);
+
+        let mut min_x = u32::MAX;
+        let mut max_x = 0u32;
+        let mut min_y = u32::MAX;
+        let mut max_y = 0u32;
+        let mut fg_count = 0u32;
+
+        for y in roi_y1..roi_y2 {
+            for x in roi_x1..roi_x2 {
+                let p = card.get_pixel(x, y).0;
+                let dr = p[0] as i32 - bg[0] as i32;
+                let dg = p[1] as i32 - bg[1] as i32;
+                let db = p[2] as i32 - bg[2] as i32;
+                if dr * dr + dg * dg + db * db > 35 * 35 {
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                    fg_count += 1;
+                }
+            }
+        }
+
+        let span_y = max_y.saturating_sub(min_y);
+        let span_x = max_x.saturating_sub(min_x);
+        // Accept detection when a well-formed circular region is found
+        if fg_count > 400
+            && span_y >= (h as f32 * 0.45) as u32
+            && span_y <= (h as f32 * 0.88) as u32
+            && span_x >= (span_y as f32 * 0.80) as u32
+            && span_x <= (span_y as f32 * 1.25) as u32
+        {
+            let det_r = (span_y as f32 * 0.5).round() as i32;
+            let det_cy = (min_y + max_y) as i32 / 2;
+            // Anchor horizontally from the clean left edge (+ radius) to ignore the bottom-right status dot
+            let det_cx = min_x as i32 + det_r;
+            cx = det_cx;
+            cy = det_cy;
+            // Slightly inset by 4% to trim the outer dark border ring cleanly
+            r = ((det_r as f32) * 0.96).round().max(16.0) as i32;
+        }
+    }
 
     let x1 = (cx - r).max(0) as u32;
     let y1 = (cy - r).max(0) as u32;

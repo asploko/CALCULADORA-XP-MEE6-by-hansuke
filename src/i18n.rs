@@ -612,4 +612,28 @@ impl Lang {
             Lang::Es => "No se encontró ninguna imagen en el portapapeles.",
         }
     }
+
+    pub fn ui_sec_themes(self) -> &'static str {
+        match self {
+            Lang::Pt => "TEMAS E APARÊNCIA",
+            Lang::En => "THEMES & APPEARANCE",
+            Lang::Es => "TEMAS Y APARIENCIA",
+        }
+    }
+
+    pub fn ui_lbl_app_theme(self) -> &'static str {
+        match self {
+            Lang::Pt => "Tema do aplicativo",
+            Lang::En => "App theme",
+            Lang::Es => "Tema de la app",
+        }
+    }
+
+    pub fn ui_lbl_chart_theme(self) -> &'static str {
+        match self {
+            Lang::Pt => "Tema do resultado (PNG)",
+            Lang::En => "Result theme (PNG)",
+            Lang::Es => "Tema del resultado (PNG)",
+        }
+    }
 }
