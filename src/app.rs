@@ -60,6 +60,9 @@ pub struct Mee6PlannerApp {
     ocr_rx: Option<Receiver<RankOcrResult>>,
     ocr_busy: bool,
 
+    // Ctrl+V edge detection (bypasses egui-winit swallowing Ctrl+V for images)
+    prev_ctrl_v: bool,
+
     // Status bar feedback
     status_msg: String,
 }
@@ -110,6 +113,7 @@ impl Mee6PlannerApp {
             dirty: true,
             ocr_rx: None,
             ocr_busy: false,
+            prev_ctrl_v: false,
             status_msg: initial_status,
         }
     }
@@ -228,23 +232,82 @@ impl Mee6PlannerApp {
         }
     }
 
-    fn handle_paste_image(&mut self) {
-        match arboard::Clipboard::new().and_then(|mut cb| cb.get_image()) {
-            Ok(img_data) => {
+    fn handle_paste_image(&mut self, silent_if_no_image: bool) {
+        if let Ok(mut cb) = arboard::Clipboard::new() {
+            if let Ok(img_data) = cb.get_image() {
                 if let Some(rgba) = RgbaImage::from_raw(
                     img_data.width as u32,
                     img_data.height as u32,
                     img_data.bytes.into_owned(),
                 ) {
                     self.start_ocr(rgba, "área de transferência");
+                    return;
                 } else {
                     self.status_msg = "Imagem da área de transferência em formato inválido.".into();
+                    return;
                 }
             }
-            Err(_) => {
-                self.status_msg = "Nenhuma imagem encontrada na área de transferência.".into();
+
+            // Fallback: user copied an image file path as text
+            if let Ok(text) = cb.get_text() {
+                let candidate = text.trim().trim_matches('"');
+                let p = Path::new(candidate);
+                if p.is_file() {
+                    if let Ok(dyn_img) = image::open(p) {
+                        let name = p
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| "print".into());
+                        self.start_ocr(dyn_img.to_rgba8(), &name);
+                        return;
+                    }
+                }
             }
         }
+
+        if !silent_if_no_image {
+            self.status_msg =
+                "Nenhuma imagem encontrada na área de transferência. Copie a print e tente novamente."
+                    .into();
+        }
+    }
+
+    fn detect_ctrl_v(&mut self, ctx: &egui::Context) -> bool {
+        let focused = ctx.input(|i| i.focused);
+        if !focused {
+            self.prev_ctrl_v = false;
+            return false;
+        }
+
+        let ctrl_held = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
+        if ctrl_held {
+            // Keep responsive while Ctrl is held so V key-down is detected immediately
+            ctx.request_repaint_after(std::time::Duration::from_millis(40));
+        }
+
+        // 1. Direct Win32 key state check (egui-winit 0.29 swallows Ctrl+V key-down when clipboard has an image)
+        let win_ctrl_v = is_win_ctrl_v_pressed();
+        let rising_edge = win_ctrl_v && !self.prev_ctrl_v;
+        self.prev_ctrl_v = win_ctrl_v;
+        if rising_edge {
+            return true;
+        }
+
+        // 2. Backup: egui key-release for V while Ctrl is held (catches ultra-fast taps)
+        let key_release_v = ctx.input(|i| {
+            i.events.iter().any(|ev| {
+                matches!(
+                    ev,
+                    egui::Event::Key {
+                        key: Key::V,
+                        pressed: false,
+                        modifiers,
+                        ..
+                    } if modifiers.ctrl || modifiers.command
+                )
+            })
+        });
+        key_release_v && !self.ocr_busy
     }
 
     fn import_print_dialog(&mut self) {
@@ -354,23 +417,41 @@ impl eframe::App for Mee6PlannerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_ocr(ctx);
 
-        // Handle Ctrl+V when no text field is focused
-        if !ctx.wants_keyboard_input()
-            && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::V))
-        {
-            self.handle_paste_image();
+        // Handle Ctrl+V reliably (even if a text box has focus, if clipboard holds an image)
+        if self.detect_ctrl_v(ctx) {
+            let text_focused = ctx.wants_keyboard_input();
+            self.handle_paste_image(text_focused);
         }
 
-        // Handle Drag & Drop image files
+        // Handle Drag & Drop image files (supports both local file path and raw bytes)
         let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.clone());
         if let Some(file) = dropped.first() {
             if let Some(path) = &file.path {
-                if let Ok(dyn_img) = image::open(path) {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "print".into());
-                    self.start_ocr(dyn_img.to_rgba8(), &name);
+                match image::open(path) {
+                    Ok(dyn_img) => {
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| "print".into());
+                        self.start_ocr(dyn_img.to_rgba8(), &name);
+                    }
+                    Err(e) => {
+                        self.status_msg = format!("Não foi possível abrir o arquivo arrastado: {e}");
+                    }
+                }
+            } else if let Some(bytes) = &file.bytes {
+                match image::load_from_memory(bytes) {
+                    Ok(dyn_img) => {
+                        let name = if file.name.is_empty() {
+                            "print"
+                        } else {
+                            &file.name
+                        };
+                        self.start_ocr(dyn_img.to_rgba8(), name);
+                    }
+                    Err(e) => {
+                        self.status_msg = format!("Imagem arrastada inválida: {e}");
+                    }
                 }
             }
         }
@@ -460,28 +541,48 @@ impl eframe::App for Mee6PlannerApp {
 
                         // 1. Import Print Card
                         section_card(ui, "IMPORTAR PRINT (/RANK)", |ui| {
-                            let btn_text = if self.ocr_busy {
-                                "Lendo print via Windows OCR..."
-                            } else {
-                                "+  Importar Print do /rank"
-                            };
-                            let btn = egui::Button::new(
-                                RichText::new(btn_text)
-                                    .size(13.5)
-                                    .strong()
-                                    .color(TEXT_PRIMARY),
-                            )
-                            .fill(BG_INPUT)
-                            .stroke(Stroke::new(
-                                1.0_f32,
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 36),
-                            ))
-                            .rounding(Rounding::same(11.0))
-                            .min_size(Vec2::new(ui.available_width(), 42.0));
+                            ui.columns(2, |cols| {
+                                let imp_txt = if self.ocr_busy {
+                                    "Lendo..."
+                                } else {
+                                    "Importar Print"
+                                };
+                                let btn_imp = egui::Button::new(
+                                    RichText::new(imp_txt)
+                                        .size(12.5)
+                                        .strong()
+                                        .color(TEXT_PRIMARY),
+                                )
+                                .fill(BG_INPUT)
+                                .stroke(Stroke::new(
+                                    1.0_f32,
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 36),
+                                ))
+                                .rounding(Rounding::same(10.0))
+                                .min_size(Vec2::new(cols[0].available_width(), 38.0));
 
-                            if ui.add_enabled(!self.ocr_busy, btn).clicked() {
-                                self.import_print_dialog();
-                            }
+                                if cols[0].add_enabled(!self.ocr_busy, btn_imp).clicked() {
+                                    self.import_print_dialog();
+                                }
+
+                                let btn_paste = egui::Button::new(
+                                    RichText::new("Colar (Ctrl+V)")
+                                        .size(12.5)
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(Color32::from_rgba_unmultiplied(10, 132, 255, 42))
+                                .stroke(Stroke::new(
+                                    1.0_f32,
+                                    Color32::from_rgba_unmultiplied(10, 132, 255, 110),
+                                ))
+                                .rounding(Rounding::same(10.0))
+                                .min_size(Vec2::new(cols[1].available_width(), 38.0));
+
+                                if cols[1].add_enabled(!self.ocr_busy, btn_paste).clicked() {
+                                    self.handle_paste_image(false);
+                                }
+                            });
 
                             ui.add_space(8.0);
                             ui.horizontal(|ui| {
@@ -944,7 +1045,48 @@ impl eframe::App for Mee6PlannerApp {
                         });
                     });
             });
+
+        // Visual overlay while dragging a file over the window
+        if !ctx.input(|i| i.raw.hovered_files.is_empty()) {
+            let screen = ctx.screen_rect();
+            let painter = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("drop_overlay"),
+            ));
+            painter.rect_filled(
+                screen,
+                Rounding::ZERO,
+                Color32::from_rgba_unmultiplied(8, 12, 24, 210),
+            );
+            painter.rect_stroke(
+                screen.shrink(20.0),
+                Rounding::same(18.0),
+                Stroke::new(2.0_f32, APPLE_BLUE),
+            );
+            painter.text(
+                screen.center(),
+                egui::Align2::CENTER_CENTER,
+                "Solte a print do /rank aqui para ler automaticamente",
+                egui::FontId::proportional(22.0),
+                Color32::WHITE,
+            );
+        }
     }
+}
+
+#[cfg(target_os = "windows")]
+fn is_win_ctrl_v_pressed() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_V};
+    unsafe {
+        let ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
+        let v = (GetAsyncKeyState(VK_V.0 as i32) as u16 & 0x8000) != 0;
+        ctrl && v
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_win_ctrl_v_pressed() -> bool {
+    false
 }
 
 fn section_card(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnce(&mut egui::Ui)) {

@@ -25,7 +25,8 @@ fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("CALCULADORA-XP/MEE6 by hansuke")
         .with_inner_size([1040.0, 640.0])
-        .with_min_inner_size([840.0, 540.0]);
+        .with_min_inner_size([840.0, 540.0])
+        .with_drag_and_drop(true);
 
     if let Some(icon) = load_window_icon() {
         viewport = viewport.with_icon(Arc::new(icon));
