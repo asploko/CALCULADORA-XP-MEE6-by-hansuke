@@ -636,4 +636,52 @@ impl Lang {
             Lang::Es => "Tema del resultado (PNG)",
         }
     }
+
+    pub fn ui_lbl_chart_layout(self) -> &'static str {
+        match self {
+            Lang::Pt => "Estilo do gráfico (PNG)",
+            Lang::En => "Chart layout (PNG)",
+            Lang::Es => "Estilo del gráfico (PNG)",
+        }
+    }
+
+    pub fn ui_chk_separate_png_theme(self) -> &'static str {
+        match self {
+            Lang::Pt => "Usar tema diferente no PNG",
+            Lang::En => "Use separate PNG theme",
+            Lang::Es => "Usar tema distinto en PNG",
+        }
+    }
+
+    pub fn rings_header(self) -> &'static str {
+        match self {
+            Lang::Pt => "ANÉIS DE PROGRESSO • META & NÍVEL ATUAL",
+            Lang::En => "PROGRESS RINGS • TARGET & CURRENT LEVEL",
+            Lang::Es => "ANILLOS DE PROGRESO • META Y NIVEL ACTUAL",
+        }
+    }
+
+    pub fn rings_goal_label(self) -> &'static str {
+        match self {
+            Lang::Pt => "Meta Total",
+            Lang::En => "Total Goal",
+            Lang::Es => "Meta Total",
+        }
+    }
+
+    pub fn rings_current_lvl_label(self, lvl: u32) -> String {
+        match self {
+            Lang::Pt => format!("Nível {lvl} Atual"),
+            Lang::En => format!("Level {lvl} Now"),
+            Lang::Es => format!("Nivel {lvl} Actual"),
+        }
+    }
+
+    pub fn keynote_range_line(self, fast: &str, slow: &str) -> String {
+        match self {
+            Lang::Pt => format!("Faixa estimada entre {fast} (otimista) e {slow} (conservador)."),
+            Lang::En => format!("Estimated range from {fast} (optimistic) to {slow} (conservative)."),
+            Lang::Es => format!("Rango estimado entre {fast} (optimista) y {slow} (conservador)."),
+        }
+    }
 }

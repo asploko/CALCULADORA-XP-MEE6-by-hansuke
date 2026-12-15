@@ -1,17 +1,19 @@
-//! Pure-Rust 1920x1080 Apple Bento Grid PNG renderer using tiny-skia + ab_glyph.
+//! Pure-Rust 1920x1080 Apple-editorial PNG renderer (Ultra Rings + Keynote Poster + Bento Grid)
+//! powered by tiny-skia + ab_glyph.
 
+use std::f32::consts::PI;
 use std::path::Path;
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
 use image::{imageops::FilterType, RgbaImage};
 use tiny_skia::{
-    Color, FillRule, IntSize, Paint, PathBuilder, Pixmap, PixmapPaint, PremultipliedColorU8,
-    Stroke, Transform,
+    Color, FillRule, IntSize, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint,
+    PremultipliedColorU8, Stroke, Transform,
 };
 
 use crate::i18n::Lang;
 use crate::math::{PlanMode, ScenarioResult, XPPlan};
-use crate::theme::{ChartPalette, ChartTheme};
+use crate::theme::{ChartLayout, ChartPalette, ChartTheme};
 
 pub const CANVAS_W: u32 = 1920;
 pub const CANVAS_H: u32 = 1080;
@@ -23,7 +25,6 @@ pub struct FontPack {
 }
 
 impl FontPack {
-    /// Load crisp sans-serif fonts (local Inter first, then Windows Segoe UI / Arial).
     pub fn load() -> Result<Self, String> {
         let regular_bytes = load_first_font_bytes(&[
             "Inter-Regular.ttf",
@@ -84,51 +85,84 @@ impl RgbaColor {
         Self(t.0, t.1, t.2, t.3)
     }
 
+    fn with_alpha(self, a: u8) -> Self {
+        Self(self.0, self.1, self.2, a)
+    }
+
     fn to_skia(self) -> Color {
         Color::from_rgba8(self.0, self.1, self.2, self.3)
     }
 }
 
-/// Render the full 1920x1080 Apple Bento Grid infographic into a `tiny_skia::Pixmap`.
+struct RenderColors {
+    card_bg: RgbaColor,
+    tile_bg: RgbaColor,
+    tile_today_bg: RgbaColor,
+    track_bg: RgbaColor,
+    avatar_bg: RgbaColor,
+    hairline: RgbaColor,
+    hairline_strong: RgbaColor,
+    white: RgbaColor,
+    text_soft: RgbaColor,
+    silver: RgbaColor,
+    muted: RgbaColor,
+    accent: RgbaColor,
+    secondary_accent: RgbaColor,
+    tertiary_accent: RgbaColor,
+    green: RgbaColor,
+    orange: RgbaColor,
+    pill_alpha: u8,
+}
+
+/// Render the full 1920x1080 Apple-editorial infographic in the selected theme & layout.
 pub fn render_infographic(
     plan: &XPPlan,
     avatar: Option<&RgbaImage>,
     fonts: &FontPack,
     lang: Lang,
     theme: ChartTheme,
+    layout: ChartLayout,
 ) -> Pixmap {
     let pal: ChartPalette = theme.palette();
     let bg_color = RgbaColor::from_tuple(pal.bg);
-    let card_bg = RgbaColor::from_tuple(pal.card);
-    let tile_bg = RgbaColor::from_tuple(pal.tile);
-    let tile_today_bg = RgbaColor::from_tuple(pal.tile_today);
-    let track_bg = RgbaColor::from_tuple(pal.track);
-    let avatar_bg = RgbaColor::from_tuple(pal.avatar_bg);
-    let hairline = RgbaColor::from_tuple(pal.hairline);
-    let hairline_strong = RgbaColor::from_tuple(pal.hairline_strong);
-    let white = RgbaColor::from_tuple(pal.text_primary);
-    let text_soft = RgbaColor::from_tuple(pal.text_soft);
-    let silver = RgbaColor::from_tuple(pal.text_secondary);
-    let muted = RgbaColor::from_tuple(pal.text_muted);
-    let apple_blue = RgbaColor::from_tuple(pal.blue);
-    let apple_red = RgbaColor::from_tuple(pal.red);
-    let apple_green = RgbaColor::from_tuple(pal.green);
-    let apple_orange = RgbaColor::from_tuple(pal.orange);
-
-    let mut pm = Pixmap::new(CANVAS_W, CANVAS_H).expect("1920x1080 pixmap allocation");
-    pm.fill(bg_color.to_skia());
+    let primary_accent = RgbaColor::from_tuple(pal.primary_accent);
+    let red = RgbaColor::from_tuple(pal.red);
+    let green = RgbaColor::from_tuple(pal.green);
 
     let is_regression = plan.mode == PlanMode::Regression;
     let is_reached = plan.mode == PlanMode::Reached;
     let accent = if is_regression {
-        apple_red
+        red
     } else if is_reached {
-        apple_green
+        green
     } else {
-        apple_blue
+        primary_accent
     };
 
-    // ---- 1. Header (y = 50..176) ----
+    let colors = RenderColors {
+        card_bg: RgbaColor::from_tuple(pal.card),
+        tile_bg: RgbaColor::from_tuple(pal.tile),
+        tile_today_bg: RgbaColor::from_tuple(pal.tile_today),
+        track_bg: RgbaColor::from_tuple(pal.track),
+        avatar_bg: RgbaColor::from_tuple(pal.avatar_bg),
+        hairline: RgbaColor::from_tuple(pal.hairline),
+        hairline_strong: RgbaColor::from_tuple(pal.hairline_strong),
+        white: RgbaColor::from_tuple(pal.text_primary),
+        text_soft: RgbaColor::from_tuple(pal.text_soft),
+        silver: RgbaColor::from_tuple(pal.text_secondary),
+        muted: RgbaColor::from_tuple(pal.text_muted),
+        accent,
+        secondary_accent: RgbaColor::from_tuple(pal.secondary_accent),
+        tertiary_accent: RgbaColor::from_tuple(pal.tertiary_accent),
+        green,
+        orange: RgbaColor::from_tuple(pal.orange),
+        pill_alpha: pal.pill_alpha,
+    };
+
+    let mut pm = Pixmap::new(CANVAS_W, CANVAS_H).expect("1920x1080 pixmap allocation");
+    pm.fill(bg_color.to_skia());
+
+    // Shared Header
     let (eyebrow, title, diff_label, diff_val, verb_msgs) = if is_regression {
         (
             lang.eyebrow_regression(),
@@ -155,8 +189,8 @@ pub fn render_infographic(
         )
     };
 
-    draw_text(&mut pm, &fonts.bold, 15.0, 68.0, 68.0, eyebrow, accent, 1.4);
-    draw_text(&mut pm, &fonts.bold, 54.0, 66.0, 128.0, &title, white, -0.8);
+    draw_text(&mut pm, &fonts.bold, 15.0, 68.0, 68.0, eyebrow, colors.accent, 1.4);
+    draw_text(&mut pm, &fonts.bold, 54.0, 66.0, 128.0, &title, colors.white, -0.8);
     draw_text(
         &mut pm,
         &fonts.regular,
@@ -164,11 +198,11 @@ pub fn render_infographic(
         68.0,
         162.0,
         &plan.subtitle_text,
-        silver,
+        colors.silver,
         0.0,
     );
 
-    // Subtle right header pill with mini logo
+    // Top-right Brand Pill with embedded logo
     let badge_text = "CALCULADORA-XP/MEE6 by hansuke";
     let logo_sz: u32 = 24;
     let text_w = measure_text(&fonts.semibold, 13.5, badge_text, 0.0);
@@ -176,8 +210,8 @@ pub fn render_infographic(
     let badge_h = 40.0;
     let badge_x = 1856.0 - badge_w;
     let badge_y = 124.0;
-    fill_rounded_rect(&mut pm, badge_x, badge_y, badge_w, badge_h, 20.0, card_bg);
-    stroke_rounded_rect(&mut pm, badge_x, badge_y, badge_w, badge_h, 20.0, hairline, 1.0);
+    fill_rounded_rect(&mut pm, badge_x, badge_y, badge_w, badge_h, 20.0, colors.card_bg);
+    stroke_rounded_rect(&mut pm, badge_x, badge_y, badge_w, badge_h, 20.0, colors.hairline, 1.0);
     draw_embedded_logo(&mut pm, badge_x + 12.0, badge_y + 8.0, logo_sz);
     draw_text(
         &mut pm,
@@ -186,11 +220,285 @@ pub fn render_infographic(
         badge_x + 12.0 + logo_sz as f32 + 10.0,
         badge_y + 25.0,
         badge_text,
-        silver,
+        colors.silver,
         0.0,
     );
 
-    // ---- 2. Top Bento Row (Profile + Hero) ----
+    match layout {
+        ChartLayout::UltraRings => {
+            render_ultra_rings_body(&mut pm, plan, avatar, fonts, lang, &colors, diff_label, &diff_val, verb_msgs);
+        }
+        ChartLayout::KeynotePoster => {
+            render_keynote_body(&mut pm, plan, avatar, fonts, lang, &colors, diff_label, &diff_val, verb_msgs);
+        }
+        ChartLayout::BentoGrid => {
+            render_bento_body(&mut pm, plan, avatar, fonts, lang, &colors, diff_label, &diff_val, verb_msgs);
+        }
+    }
+
+    // Shared Bottom Scenarios Card
+    render_scenarios_footer(&mut pm, plan, fonts, lang, &colors, is_regression);
+    pm
+}
+
+/// Layout 1 (Fusion of Option 2 + Option 5): Dual Apple Fitness Rings + Giant Keynote Typography + KPI cards.
+#[allow(clippy::too_many_arguments)]
+fn render_ultra_rings_body(
+    pm: &mut Pixmap,
+    plan: &XPPlan,
+    avatar: Option<&RgbaImage>,
+    fonts: &FontPack,
+    lang: Lang,
+    c: &RenderColors,
+    diff_label: &str,
+    diff_val: &str,
+    verb_msgs: &str,
+) {
+    // Left Card: Dual Fitness Rings + Avatar + Legend
+    let lx = 64.0;
+    let ly = 196.0;
+    let lw = 796.0;
+    let lh = 598.0;
+    draw_bento_card(pm, lx, ly, lw, lh, c.card_bg, c.hairline);
+    draw_text(pm, &fonts.bold, 13.0, lx + 36.0, ly + 40.0, lang.rings_header(), c.silver, 1.2);
+
+    let r_cx = lx + 244.0;
+    let r_cy = ly + 318.0;
+    let lvl_ratio = if plan.current_level_max_xp > 0 {
+        (plan.current_level_xp as f32 / plan.current_level_max_xp as f32).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+
+    // Outer Ring: Total Goal %
+    draw_progress_ring(
+        pm,
+        r_cx,
+        r_cy,
+        180.0,
+        28.0,
+        plan.progress_ratio as f32,
+        c.accent.with_alpha(44),
+        c.accent,
+    );
+    // Inner Ring: Current Level %
+    draw_progress_ring(
+        pm,
+        r_cx,
+        r_cy,
+        136.0,
+        28.0,
+        lvl_ratio,
+        c.secondary_accent.with_alpha(44),
+        c.secondary_accent,
+    );
+    // Centered Circular Avatar inside Rings
+    let av_sz: u32 = 166;
+    draw_avatar(
+        pm,
+        avatar,
+        &plan.username,
+        r_cx - av_sz as f32 * 0.5,
+        r_cy - av_sz as f32 * 0.5,
+        av_sz,
+        fonts,
+        c.avatar_bg,
+        c.hairline_strong,
+        c.white,
+    );
+
+    // Right Legend inside Left Card
+    let gx = lx + 474.0;
+    let max_name_w = (lx + lw - 28.0) - gx;
+    let disp_name = truncate_text(&fonts.bold, 34.0, &plan.username, max_name_w);
+    draw_text(pm, &fonts.bold, 34.0, gx, ly + 178.0, &disp_name, c.white, -0.5);
+
+    let flow_txt = format!(
+        "{} {} → {} {}",
+        lang.level_word(),
+        plan.current_level,
+        lang.level_word(),
+        plan.target_level
+    );
+    draw_text(pm, &fonts.semibold, 19.0, gx, ly + 216.0, &flow_txt, c.silver, 0.0);
+
+    // Outer Ring Legend
+    fill_circle(pm, gx + 7.0, ly + 286.0, 6.5, c.accent);
+    draw_text(pm, &fonts.semibold, 16.0, gx + 22.0, ly + 292.0, lang.rings_goal_label(), c.silver, 0.0);
+    let goal_pct = format!("{:.1}%", plan.progress_percent);
+    draw_text(pm, &fonts.bold, 40.0, gx + 22.0, ly + 338.0, &goal_pct, c.accent, -0.8);
+
+    // Inner Ring Legend
+    fill_circle(pm, gx + 7.0, ly + 394.0, 6.5, c.secondary_accent);
+    let cur_lbl = lang.rings_current_lvl_label(plan.current_level);
+    draw_text(pm, &fonts.semibold, 16.0, gx + 22.0, ly + 400.0, &cur_lbl, c.silver, 0.0);
+    let cur_pct = format!("{:.1}%", lvl_ratio * 100.0);
+    draw_text(pm, &fonts.bold, 40.0, gx + 22.0, ly + 446.0, &cur_pct, c.secondary_accent, -0.8);
+
+    let cur_xp_sub = format!(
+        "{} / {} XP",
+        lang.format_number(plan.current_level_xp),
+        lang.format_number(plan.current_level_max_xp)
+    );
+    draw_text(pm, &fonts.semibold, 16.0, gx, ly + 506.0, &cur_xp_sub, c.text_soft, 0.0);
+
+    // Right Top: Giant Keynote Hero Card
+    let rx = lx + lw + 24.0;
+    let rw = 1856.0 - rx;
+    let hero_h = 334.0;
+    draw_bento_card(pm, rx, ly, rw, hero_h, c.card_bg, c.hairline);
+
+    let (hero_eyebrow, hero_value, hero_sub) = hero_metrics(plan, lang, verb_msgs);
+    draw_text(pm, &fonts.bold, 13.5, rx + 38.0, ly + 44.0, hero_eyebrow, c.silver, 1.2);
+    let hero_sz = if hero_value.len() > 10 { 90.0 } else { 112.0 };
+    draw_text(pm, &fonts.bold, hero_sz, rx + 36.0, ly + 178.0, &hero_value, c.white, -2.5);
+    draw_text(pm, &fonts.semibold, 22.0, rx + 38.0, ly + 230.0, &hero_sub, c.accent, 0.0);
+    draw_line(pm, rx + 38.0, ly + hero_h - 58.0, rx + rw - 38.0, ly + hero_h - 58.0, c.hairline, 1.0);
+    draw_text(pm, &fonts.regular, 15.0, rx + 38.0, ly + hero_h - 28.0, lang.hero_footnote(), c.silver, 0.0);
+
+    // Right Bottom: 2 Crisp KPI Tiles
+    let ky = ly + hero_h + 24.0;
+    let kh = lh - hero_h - 24.0;
+    let kw = (rw - 24.0) * 0.5;
+
+    // KPI 1: XP Difference
+    draw_bento_card(pm, rx, ky, kw, kh, c.card_bg, c.hairline);
+    draw_text(pm, &fonts.bold, 13.0, rx + 34.0, ky + 40.0, &diff_label.to_uppercase(), c.silver, 1.2);
+    let diff_short = diff_val.trim_end_matches(" XP");
+    draw_text(pm, &fonts.bold, 52.0, rx + 32.0, ky + 126.0, diff_short, c.white, -1.2);
+    let xp_ratio = format!(
+        "{} / {} XP",
+        lang.format_number(plan.current_total_xp),
+        lang.format_number(plan.target_total_xp)
+    );
+    draw_text(pm, &fonts.regular, 16.0, rx + 34.0, ky + kh - 34.0, &xp_ratio, c.silver, 0.0);
+
+    // KPI 2: Total Time / Deadline Days
+    let k2x = rx + kw + 24.0;
+    draw_bento_card(pm, k2x, ky, kw, kh, c.card_bg, c.hairline);
+    draw_text(pm, &fonts.bold, 13.0, k2x + 34.0, ky + 40.0, lang.hero_total_eyebrow(), c.silver, 1.2);
+    draw_text(
+        pm,
+        &fonts.bold,
+        52.0,
+        k2x + 32.0,
+        ky + 126.0,
+        &plan.medium.total_time_str,
+        c.tertiary_accent,
+        -1.2,
+    );
+    let k2_sub = if plan.has_deadline {
+        lang.days_remaining_label(plan.days_remaining)
+    } else {
+        format!("{} {}", lang.format_number(plan.medium.total_messages), verb_msgs)
+    };
+    draw_text(pm, &fonts.regular, 16.0, k2x + 34.0, ky + kh - 34.0, &k2_sub, c.silver, 0.0);
+}
+
+/// Layout 2 (Pure Option 5): Apple Keynote Poster with giant editorial typography.
+#[allow(clippy::too_many_arguments)]
+fn render_keynote_body(
+    pm: &mut Pixmap,
+    plan: &XPPlan,
+    avatar: Option<&RgbaImage>,
+    fonts: &FontPack,
+    lang: Lang,
+    c: &RenderColors,
+    diff_label: &str,
+    diff_val: &str,
+    verb_msgs: &str,
+) {
+    let top_y = 198.0;
+    let h = 594.0;
+    let lx = 64.0;
+    let lw = 680.0;
+    let rx = lx + lw + 26.0;
+    let rw = 1856.0 - rx;
+
+    draw_bento_card(pm, lx, top_y, lw, h, c.card_bg, c.hairline);
+    draw_bento_card(pm, rx, top_y, rw, h, c.card_bg, c.hairline);
+
+    // Left centered editorial profile card
+    let av_sz: u32 = 160;
+    let center_x = lx + lw * 0.5;
+    draw_avatar(
+        pm,
+        avatar,
+        &plan.username,
+        center_x - av_sz as f32 * 0.5,
+        top_y + 52.0,
+        av_sz,
+        fonts,
+        c.avatar_bg,
+        c.hairline_strong,
+        c.white,
+    );
+    let disp_name = truncate_text(&fonts.bold, 42.0, &plan.username, lw - 80.0);
+    draw_text_centered(pm, &fonts.bold, 42.0, center_x, top_y + 268.0, &disp_name, c.white);
+    let flow = format!(
+        "{} {}  →  {} {}",
+        lang.level_word(),
+        plan.current_level,
+        lang.level_word(),
+        plan.target_level
+    );
+    draw_text_centered(pm, &fonts.semibold, 23.0, center_x, top_y + 312.0, &flow, c.secondary_accent);
+
+    // Progress bar + XP summary
+    let bx = lx + 54.0;
+    let bw = lw - 108.0;
+    let by = top_y + 392.0;
+    fill_rounded_rect(pm, bx, by, bw, 13.0, 6.5, c.track_bg);
+    let fw = (bw * (plan.progress_ratio as f32)).clamp(0.0, bw);
+    if fw >= 4.0 {
+        fill_rounded_rect(pm, bx, by, fw, 13.0, 6.5, c.accent);
+    }
+    let diff_line = format!("{diff_val} ({diff_label})");
+    draw_text(pm, &fonts.bold, 24.0, bx, by + 56.0, &diff_line, c.white, -0.3);
+    let ratio_line = format!(
+        "{} / {} XP • {:.1}%",
+        lang.format_number(plan.current_total_xp),
+        lang.format_number(plan.target_total_xp),
+        plan.progress_percent
+    );
+    draw_text(pm, &fonts.regular, 17.0, bx, by + 92.0, &ratio_line, c.silver, 0.0);
+
+    // Right Giant Keynote Typography card
+    let (hero_eyebrow, hero_value, hero_sub) = hero_metrics(plan, lang, verb_msgs);
+    let tx = rx + 56.0;
+    draw_text(pm, &fonts.bold, 15.0, tx, top_y + 58.0, hero_eyebrow, c.silver, 1.4);
+    let giant_sz = if hero_value.len() > 10 { 116.0 } else { 148.0 };
+    draw_text(pm, &fonts.bold, giant_sz, tx - 4.0, top_y + 268.0, &hero_value, c.white, -3.2);
+    draw_text(pm, &fonts.semibold, 30.0, tx, top_y + 340.0, &hero_sub, c.accent, -0.3);
+
+    draw_line(pm, tx, top_y + 422.0, rx + rw - 56.0, top_y + 422.0, c.hairline, 1.0);
+    draw_text(pm, &fonts.regular, 19.0, tx, top_y + 474.0, lang.hero_footnote(), c.silver, 0.0);
+
+    let (fast_val, slow_val) = if plan.has_deadline {
+        (
+            plan.optimistic.daily_time_str.as_deref().unwrap_or(&plan.optimistic.total_time_str),
+            plan.conservative.daily_time_str.as_deref().unwrap_or(&plan.conservative.total_time_str),
+        )
+    } else {
+        (plan.optimistic.total_time_str.as_str(), plan.conservative.total_time_str.as_str())
+    };
+    let range_txt = lang.keynote_range_line(fast_val, slow_val);
+    draw_text(pm, &fonts.semibold, 19.0, tx, top_y + 516.0, &range_txt, c.secondary_accent, 0.0);
+}
+
+/// Layout 3: Classic Apple Bento Grid (includes full Daily Schedule tile grid when deadline is set).
+#[allow(clippy::too_many_arguments)]
+fn render_bento_body(
+    pm: &mut Pixmap,
+    plan: &XPPlan,
+    avatar: Option<&RgbaImage>,
+    fonts: &FontPack,
+    lang: Lang,
+    c: &RenderColors,
+    diff_label: &str,
+    diff_val: &str,
+    verb_msgs: &str,
+) {
     let top_y = 196.0;
     let top_h = if plan.has_deadline { 340.0 } else { 596.0 };
     let left_x = 64.0;
@@ -198,153 +506,176 @@ pub fn render_infographic(
     let right_x = left_x + left_w + 24.0;
     let right_w = 1856.0 - right_x;
 
-    draw_bento_card(&mut pm, left_x, top_y, left_w, top_h, card_bg, hairline);
-    draw_bento_card(&mut pm, right_x, top_y, right_w, top_h, card_bg, hairline);
+    draw_bento_card(pm, left_x, top_y, left_w, top_h, c.card_bg, c.hairline);
+    draw_bento_card(pm, right_x, top_y, right_w, top_h, c.card_bg, c.hairline);
 
-    // -- Profile Card Content --
     let avatar_size: u32 = if plan.has_deadline { 88 } else { 108 };
     let av_x = left_x + 36.0;
     let av_y = top_y + 34.0;
     draw_avatar(
-        &mut pm,
+        pm,
         avatar,
         &plan.username,
         av_x,
         av_y,
         avatar_size,
         fonts,
-        avatar_bg,
-        hairline_strong,
-        white,
+        c.avatar_bg,
+        c.hairline_strong,
+        c.white,
     );
 
     let id_x = av_x + avatar_size as f32 + 24.0;
     let id_max_w = (left_x + left_w - 36.0) - id_x;
     let display_name = truncate_text(&fonts.bold, 36.0, &plan.username, id_max_w);
-    draw_text(
-        &mut pm,
-        &fonts.bold,
-        36.0,
-        id_x,
-        av_y + 36.0,
-        &display_name,
-        white,
-        -0.5,
-    );
+    draw_text(pm, &fonts.bold, 36.0, id_x, av_y + 36.0, &display_name, c.white, -0.5);
 
     let flow_y = av_y + 68.0;
     let lvl_a = format!("{} {}", lang.level_word(), plan.current_level);
     let lvl_b = format!("{} {}", lang.level_word(), plan.target_level);
-    let w_a = draw_text(&mut pm, &fonts.semibold, 21.0, id_x, flow_y, &lvl_a, white, 0.0);
-    let w_arr = draw_text(
-        &mut pm,
-        &fonts.bold,
-        21.0,
-        id_x + w_a + 12.0,
-        flow_y,
-        "→",
-        accent,
-        0.0,
-    );
-    draw_text(
-        &mut pm,
-        &fonts.semibold,
-        21.0,
-        id_x + w_a + 12.0 + w_arr + 12.0,
-        flow_y,
-        &lvl_b,
-        white,
-        0.0,
-    );
+    let w_a = draw_text(pm, &fonts.semibold, 21.0, id_x, flow_y, &lvl_a, c.white, 0.0);
+    let w_arr = draw_text(pm, &fonts.bold, 21.0, id_x + w_a + 12.0, flow_y, "→", c.accent, 0.0);
+    draw_text(pm, &fonts.semibold, 21.0, id_x + w_a + 12.0 + w_arr + 12.0, flow_y, &lvl_b, c.white, 0.0);
 
     let lvl_sub = lang.xp_in_level(
         &lang.format_number(plan.current_level_xp),
         &lang.format_number(plan.current_level_max_xp),
         plan.current_level,
     );
-    draw_text(
-        &mut pm,
-        &fonts.regular,
-        15.0,
-        id_x,
-        flow_y + 26.0,
-        &lvl_sub,
-        muted,
-        0.0,
-    );
+    draw_text(pm, &fonts.regular, 15.0, id_x, flow_y + 26.0, &lvl_sub, c.muted, 0.0);
 
-    // Progress Bar Section (anchored to bottom of Profile Card)
     let prog_bottom = top_y + top_h - 34.0;
     let bar_x = left_x + 36.0;
     let bar_w = left_w - 72.0;
     let bar_y = prog_bottom - 42.0;
 
-    let lbl_w = draw_text(
-        &mut pm,
-        &fonts.regular,
-        16.0,
-        bar_x,
-        bar_y - 16.0,
-        diff_label,
-        silver,
-        0.0,
-    );
-    draw_text(
-        &mut pm,
-        &fonts.bold,
-        28.0,
-        bar_x + lbl_w + 12.0,
-        bar_y - 15.0,
-        &diff_val,
-        white,
-        -0.3,
-    );
+    let lbl_w = draw_text(pm, &fonts.regular, 16.0, bar_x, bar_y - 16.0, diff_label, c.silver, 0.0);
+    draw_text(pm, &fonts.bold, 28.0, bar_x + lbl_w + 12.0, bar_y - 15.0, diff_val, c.white, -0.3);
     let pct_text = format!("{:.1}%", plan.progress_percent);
-    draw_text_right(
-        &mut pm,
-        &fonts.semibold,
-        18.0,
-        bar_x + bar_w,
-        bar_y - 16.0,
-        &pct_text,
-        accent,
-    );
+    draw_text_right(pm, &fonts.semibold, 18.0, bar_x + bar_w, bar_y - 16.0, &pct_text, c.accent);
 
-    // Track + Fill
-    fill_rounded_rect(&mut pm, bar_x, bar_y, bar_w, 11.0, 5.5, track_bg);
+    fill_rounded_rect(pm, bar_x, bar_y, bar_w, 11.0, 5.5, c.track_bg);
     let fill_w = (bar_w * (plan.progress_ratio as f32)).clamp(0.0, bar_w);
     if fill_w >= 4.0 {
-        fill_rounded_rect(&mut pm, bar_x, bar_y, fill_w, 11.0, 5.5, accent);
+        fill_rounded_rect(pm, bar_x, bar_y, fill_w, 11.0, 5.5, c.accent);
     }
 
-    draw_text(
-        &mut pm,
-        &fonts.regular,
-        15.0,
-        bar_x,
-        prog_bottom,
-        lang.current_target_xp(),
-        silver,
-        0.0,
-    );
+    draw_text(pm, &fonts.regular, 15.0, bar_x, prog_bottom, lang.current_target_xp(), c.silver, 0.0);
     let xp_ratio = format!(
         "{} / {} XP",
         lang.format_number(plan.current_total_xp),
         lang.format_number(plan.target_total_xp)
     );
-    draw_text_right(
-        &mut pm,
-        &fonts.semibold,
-        15.0,
-        bar_x + bar_w,
-        prog_bottom,
-        &xp_ratio,
-        text_soft,
-    );
+    draw_text_right(pm, &fonts.semibold, 15.0, bar_x + bar_w, prog_bottom, &xp_ratio, c.text_soft);
 
-    // -- Hero Card Content --
+    // Hero Card
     let hx = right_x + 36.0;
-    let (hero_eyebrow, hero_value, hero_sub) = if plan.has_deadline {
+    let (hero_eyebrow, hero_value, hero_sub) = hero_metrics(plan, lang, verb_msgs);
+    draw_text(pm, &fonts.bold, 13.5, hx, top_y + 44.0, hero_eyebrow, c.silver, 1.2);
+
+    let hero_font_size = if plan.has_deadline { 82.0 } else { 100.0 };
+    let hero_mid_y = top_y + top_h * 0.50;
+    draw_text(pm, &fonts.bold, hero_font_size, hx, hero_mid_y + 8.0, &hero_value, c.white, -2.2);
+    draw_text(pm, &fonts.semibold, 21.0, hx, hero_mid_y + 48.0, &hero_sub, c.text_soft, 0.0);
+
+    let foot_line_y = top_y + top_h - 62.0;
+    draw_line(pm, hx, foot_line_y, right_x + right_w - 36.0, foot_line_y, c.hairline, 1.0);
+    draw_text(pm, &fonts.regular, 15.0, hx, top_y + top_h - 32.0, lang.hero_footnote(), c.silver, 0.0);
+
+    // Daily Schedule Card
+    if plan.has_deadline && !plan.daily_schedule.is_empty() {
+        let sched_y = 560.0;
+        let sched_h = 232.0;
+        let sched_x = 64.0;
+        let sched_w = 1792.0;
+        draw_bento_card(pm, sched_x, sched_y, sched_w, sched_h, c.card_bg, c.hairline);
+
+        draw_text(pm, &fonts.bold, 13.5, sched_x + 36.0, sched_y + 38.0, lang.schedule_header(), c.silver, 1.2);
+        let rem_label = lang.days_remaining_label(plan.days_remaining);
+        draw_text_right(pm, &fonts.semibold, 14.5, sched_x + sched_w - 36.0, sched_y + 38.0, &rem_label, c.silver);
+
+        let total_tiles = plan.daily_schedule.len() + usize::from(plan.overflow_days > 0);
+        let cols = total_tiles.min(7).max(1);
+        let rows = total_tiles.div_ceil(cols);
+        let grid_x = sched_x + 36.0;
+        let grid_y = sched_y + 58.0;
+        let grid_w = sched_w - 72.0;
+        let grid_h = sched_h - 82.0;
+        let gap = 12.0;
+        let tile_w = (grid_w - gap * (cols as f32 - 1.0)) / cols as f32;
+        let tile_h = (grid_h - gap * (rows as f32 - 1.0)) / rows as f32;
+
+        for (i, item) in plan.daily_schedule.iter().enumerate() {
+            let col = i % cols;
+            let row = i / cols;
+            let tx = grid_x + col as f32 * (tile_w + gap);
+            let ty = grid_y + row as f32 * (tile_h + gap);
+
+            let bg = if item.is_today { c.tile_today_bg } else { c.tile_bg };
+            let border = if item.is_today { c.hairline_strong } else { c.hairline };
+            fill_rounded_rect(pm, tx, ty, tile_w, tile_h, 13.0, bg);
+            stroke_rounded_rect(pm, tx, ty, tile_w, tile_h, 13.0, border, 1.0);
+
+            let pad_x = 16.0;
+            let top_text_y = ty + (if rows == 1 { 34.0 } else { 25.0 });
+            let dw = draw_text(
+                pm,
+                &fonts.bold,
+                if rows == 1 { 18.0 } else { 15.0 },
+                tx + pad_x,
+                top_text_y,
+                &item.day_number,
+                c.white,
+                0.0,
+            );
+            draw_text(
+                pm,
+                &fonts.semibold,
+                if rows == 1 { 13.0 } else { 11.5 },
+                tx + pad_x + dw + 7.0,
+                top_text_y,
+                item.weekday_abbr,
+                c.silver,
+                0.5,
+            );
+            fill_circle(pm, tx + tile_w - 18.0, top_text_y - 5.0, 4.0, c.accent);
+
+            let hrs_y = ty + tile_h - (if rows == 1 { 46.0 } else { 26.0 });
+            draw_text(
+                pm,
+                &fonts.semibold,
+                if rows == 1 { 24.0 } else { 18.0 },
+                tx + pad_x,
+                hrs_y,
+                &item.hours_str,
+                c.white,
+                -0.3,
+            );
+            if rows == 1 {
+                let msgs_str = format!("{} msgs", lang.format_number(item.messages));
+                draw_text(pm, &fonts.regular, 14.0, tx + pad_x, ty + tile_h - 18.0, &msgs_str, c.silver, 0.0);
+            }
+        }
+
+        if plan.overflow_days > 0 {
+            let i = plan.daily_schedule.len();
+            let col = i % cols;
+            let row = i / cols;
+            let tx = grid_x + col as f32 * (tile_w + gap);
+            let ty = grid_y + row as f32 * (tile_h + gap);
+
+            fill_rounded_rect(pm, tx, ty, tile_w, tile_h, 13.0, c.tile_bg);
+            stroke_rounded_rect(pm, tx, ty, tile_w, tile_h, 13.0, c.hairline, 1.0);
+            let top_text_y = ty + (if rows == 1 { 34.0 } else { 25.0 });
+            let more = lang.more_days_label(plan.overflow_days);
+            draw_text(pm, &fonts.bold, 15.0, tx + 16.0, top_text_y, &more, c.white, 0.0);
+            draw_text(pm, &fonts.regular, 14.0, tx + 16.0, ty + tile_h - 22.0, lang.same_pace(), c.silver, 0.0);
+        }
+    }
+}
+
+fn hero_metrics(plan: &XPPlan, lang: Lang, verb_msgs: &str) -> (&'static str, String, String) {
+    if plan.has_deadline {
         let daily_str = plan
             .medium
             .daily_time_str
@@ -372,282 +703,76 @@ pub fn render_infographic(
                 verb_msgs
             ),
         )
-    };
-
-    draw_text(
-        &mut pm,
-        &fonts.bold,
-        13.5,
-        hx,
-        top_y + 44.0,
-        hero_eyebrow,
-        silver,
-        1.2,
-    );
-
-    let hero_font_size = if plan.has_deadline { 82.0 } else { 100.0 };
-    let hero_mid_y = top_y + top_h * 0.50;
-    draw_text(
-        &mut pm,
-        &fonts.bold,
-        hero_font_size,
-        hx,
-        hero_mid_y + 8.0,
-        &hero_value,
-        white,
-        -2.2,
-    );
-    draw_text(
-        &mut pm,
-        &fonts.semibold,
-        21.0,
-        hx,
-        hero_mid_y + 48.0,
-        &hero_sub,
-        text_soft,
-        0.0,
-    );
-
-    let foot_line_y = top_y + top_h - 62.0;
-    draw_line(
-        &mut pm,
-        hx,
-        foot_line_y,
-        right_x + right_w - 36.0,
-        foot_line_y,
-        hairline,
-        1.0,
-    );
-    draw_text(
-        &mut pm,
-        &fonts.regular,
-        15.0,
-        hx,
-        top_y + top_h - 32.0,
-        lang.hero_footnote(),
-        silver,
-        0.0,
-    );
-
-    // ---- 3. Daily Schedule Card (only when deadline is set) ----
-    if plan.has_deadline && !plan.daily_schedule.is_empty() {
-        let sched_y = 560.0;
-        let sched_h = 232.0;
-        let sched_x = 64.0;
-        let sched_w = 1792.0;
-        draw_bento_card(&mut pm, sched_x, sched_y, sched_w, sched_h, card_bg, hairline);
-
-        draw_text(
-            &mut pm,
-            &fonts.bold,
-            13.5,
-            sched_x + 36.0,
-            sched_y + 38.0,
-            lang.schedule_header(),
-            silver,
-            1.2,
-        );
-        let rem_label = lang.days_remaining_label(plan.days_remaining);
-        draw_text_right(
-            &mut pm,
-            &fonts.semibold,
-            14.5,
-            sched_x + sched_w - 36.0,
-            sched_y + 38.0,
-            &rem_label,
-            silver,
-        );
-
-        let total_tiles = plan.daily_schedule.len() + usize::from(plan.overflow_days > 0);
-        let cols = total_tiles.min(7).max(1);
-        let rows = total_tiles.div_ceil(cols);
-        let grid_x = sched_x + 36.0;
-        let grid_y = sched_y + 58.0;
-        let grid_w = sched_w - 72.0;
-        let grid_h = sched_h - 82.0;
-        let gap = 12.0;
-        let tile_w = (grid_w - gap * (cols as f32 - 1.0)) / cols as f32;
-        let tile_h = (grid_h - gap * (rows as f32 - 1.0)) / rows as f32;
-
-        for (i, item) in plan.daily_schedule.iter().enumerate() {
-            let col = i % cols;
-            let row = i / cols;
-            let tx = grid_x + col as f32 * (tile_w + gap);
-            let ty = grid_y + row as f32 * (tile_h + gap);
-
-            let bg = if item.is_today { tile_today_bg } else { tile_bg };
-            let border = if item.is_today {
-                hairline_strong
-            } else {
-                hairline
-            };
-            fill_rounded_rect(&mut pm, tx, ty, tile_w, tile_h, 13.0, bg);
-            stroke_rounded_rect(&mut pm, tx, ty, tile_w, tile_h, 13.0, border, 1.0);
-
-            let pad_x = 16.0;
-            let top_text_y = ty + (if rows == 1 { 34.0 } else { 25.0 });
-            let dw = draw_text(
-                &mut pm,
-                &fonts.bold,
-                if rows == 1 { 18.0 } else { 15.0 },
-                tx + pad_x,
-                top_text_y,
-                &item.day_number,
-                white,
-                0.0,
-            );
-            draw_text(
-                &mut pm,
-                &fonts.semibold,
-                if rows == 1 { 13.0 } else { 11.5 },
-                tx + pad_x + dw + 7.0,
-                top_text_y,
-                item.weekday_abbr,
-                silver,
-                0.5,
-            );
-            // Small accent indicator dot
-            fill_circle(&mut pm, tx + tile_w - 18.0, top_text_y - 5.0, 4.0, accent);
-
-            let hrs_y = ty + tile_h - (if rows == 1 { 46.0 } else { 26.0 });
-            draw_text(
-                &mut pm,
-                &fonts.semibold,
-                if rows == 1 { 24.0 } else { 18.0 },
-                tx + pad_x,
-                hrs_y,
-                &item.hours_str,
-                white,
-                -0.3,
-            );
-            if rows == 1 {
-                let msgs_str = format!("{} msgs", lang.format_number(item.messages));
-                draw_text(
-                    &mut pm,
-                    &fonts.regular,
-                    14.0,
-                    tx + pad_x,
-                    ty + tile_h - 18.0,
-                    &msgs_str,
-                    silver,
-                    0.0,
-                );
-            }
-        }
-
-        if plan.overflow_days > 0 {
-            let i = plan.daily_schedule.len();
-            let col = i % cols;
-            let row = i / cols;
-            let tx = grid_x + col as f32 * (tile_w + gap);
-            let ty = grid_y + row as f32 * (tile_h + gap);
-
-            fill_rounded_rect(&mut pm, tx, ty, tile_w, tile_h, 13.0, tile_bg);
-            stroke_rounded_rect(&mut pm, tx, ty, tile_w, tile_h, 13.0, hairline, 1.0);
-            let top_text_y = ty + (if rows == 1 { 34.0 } else { 25.0 });
-            let more = lang.more_days_label(plan.overflow_days);
-            draw_text(&mut pm, &fonts.bold, 15.0, tx + 16.0, top_text_y, &more, white, 0.0);
-            draw_text(
-                &mut pm,
-                &fonts.regular,
-                14.0,
-                tx + 16.0,
-                ty + tile_h - 22.0,
-                lang.same_pace(),
-                silver,
-                0.0,
-            );
-        }
     }
+}
 
-    // ---- 4. Bottom Card — XP Gain Scenarios ----
+fn render_scenarios_footer(
+    pm: &mut Pixmap,
+    plan: &XPPlan,
+    fonts: &FontPack,
+    lang: Lang,
+    c: &RenderColors,
+    is_regression: bool,
+) {
     let bot_y = 816.0;
     let bot_h = 212.0;
     let bot_x = 64.0;
     let bot_w = 1792.0;
-    draw_bento_card(&mut pm, bot_x, bot_y, bot_w, bot_h, card_bg, hairline);
+    draw_bento_card(pm, bot_x, bot_y, bot_w, bot_h, c.card_bg, c.hairline);
 
-    draw_text(
-        &mut pm,
-        &fonts.bold,
-        13.5,
-        bot_x + 36.0,
-        bot_y + 38.0,
-        lang.scenarios_header(),
-        silver,
-        1.2,
-    );
+    draw_text(pm, &fonts.bold, 13.5, bot_x + 36.0, bot_y + 38.0, lang.scenarios_header(), c.silver, 1.2);
 
     let inner_x = bot_x + 36.0;
     let inner_w = bot_w - 72.0;
     let col_w = inner_w / 3.0;
-    let med_color = if is_regression { apple_red } else { apple_blue };
-    let pa = pal.pill_alpha;
+    let pa = c.pill_alpha;
 
     draw_scenario_col(
-        &mut pm,
+        pm,
         fonts,
         &plan.optimistic,
-        apple_green,
-        RgbaColor(apple_green.0, apple_green.1, apple_green.2, pa),
-        white,
-        silver,
+        c.green,
+        c.green.with_alpha(pa),
+        c.white,
+        c.silver,
         inner_x,
         bot_y + 58.0,
         is_regression,
         plan.has_deadline,
         lang,
     );
-    draw_line(
-        &mut pm,
-        inner_x + col_w - 16.0,
-        bot_y + 62.0,
-        inner_x + col_w - 16.0,
-        bot_y + bot_h - 28.0,
-        hairline,
-        1.0,
-    );
+    draw_line(pm, inner_x + col_w - 16.0, bot_y + 62.0, inner_x + col_w - 16.0, bot_y + bot_h - 28.0, c.hairline, 1.0);
 
     draw_scenario_col(
-        &mut pm,
+        pm,
         fonts,
         &plan.medium,
-        med_color,
-        RgbaColor(med_color.0, med_color.1, med_color.2, pa),
-        white,
-        silver,
+        c.accent,
+        c.accent.with_alpha(pa),
+        c.white,
+        c.silver,
         inner_x + col_w + 16.0,
         bot_y + 58.0,
         is_regression,
         plan.has_deadline,
         lang,
     );
-    draw_line(
-        &mut pm,
-        inner_x + col_w * 2.0 - 16.0,
-        bot_y + 62.0,
-        inner_x + col_w * 2.0 - 16.0,
-        bot_y + bot_h - 28.0,
-        hairline,
-        1.0,
-    );
+    draw_line(pm, inner_x + col_w * 2.0 - 16.0, bot_y + 62.0, inner_x + col_w * 2.0 - 16.0, bot_y + bot_h - 28.0, c.hairline, 1.0);
 
     draw_scenario_col(
-        &mut pm,
+        pm,
         fonts,
         &plan.conservative,
-        apple_orange,
-        RgbaColor(apple_orange.0, apple_orange.1, apple_orange.2, pa),
-        white,
-        silver,
+        c.orange,
+        c.orange.with_alpha(pa),
+        c.white,
+        c.silver,
         inner_x + col_w * 2.0 + 16.0,
         bot_y + 58.0,
         is_regression,
         plan.has_deadline,
         lang,
     );
-
-    pm
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -712,6 +837,65 @@ fn draw_scenario_col(
     draw_text(pm, &fonts.regular, 15.5, x, y + 116.0, &meta, secondary_text, 0.0);
 }
 
+/// Anti-aliased Apple Fitness Ring with rounded end-caps.
+#[allow(clippy::too_many_arguments)]
+fn draw_progress_ring(
+    pm: &mut Pixmap,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    thickness: f32,
+    ratio: f32,
+    track_col: RgbaColor,
+    fill_col: RgbaColor,
+) {
+    // Full circular track
+    if let Some(track_path) = PathBuilder::from_circle(cx, cy, radius) {
+        let mut paint = Paint::default();
+        paint.set_color(track_col.to_skia());
+        paint.anti_alias = true;
+        let stroke = Stroke {
+            width: thickness,
+            ..Stroke::default()
+        };
+        pm.stroke_path(&track_path, &paint, &stroke, Transform::identity(), None);
+    }
+
+    let clamped = ratio.clamp(0.0, 1.0);
+    if clamped <= 0.002 {
+        return;
+    }
+
+    let sweep = clamped * 2.0 * PI;
+    let steps = ((clamped * 96.0).ceil() as usize).max(8);
+    let start_ang = -PI * 0.5;
+
+    let mut pb = PathBuilder::new();
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let ang = start_ang + sweep * t;
+        let px = cx + radius * ang.cos();
+        let py = cy + radius * ang.sin();
+        if i == 0 {
+            pb.move_to(px, py);
+        } else {
+            pb.line_to(px, py);
+        }
+    }
+
+    if let Some(arc_path) = pb.finish() {
+        let mut paint = Paint::default();
+        paint.set_color(fill_col.to_skia());
+        paint.anti_alias = true;
+        let stroke = Stroke {
+            width: thickness,
+            line_cap: LineCap::Round,
+            ..Stroke::default()
+        };
+        pm.stroke_path(&arc_path, &paint, &stroke, Transform::identity(), None);
+    }
+}
+
 fn draw_embedded_logo(pm: &mut Pixmap, x: f32, y: f32, size: u32) {
     const LOGO_BYTES: &[u8] = include_bytes!("../assets/logo.png");
     if let Ok(dyn_img) = image::load_from_memory(LOGO_BYTES) {
@@ -762,7 +946,6 @@ fn draw_avatar(
         } else {
             img.clone()
         };
-        // Convert straight RGBA to premultiplied RGBA for tiny-skia
         let mut premul = Vec::with_capacity((size * size * 4) as usize);
         for px in resized.pixels() {
             let a = px.0[3] as u32;
@@ -812,7 +995,6 @@ fn extract_initials(name: &str) -> String {
     format!("{a}{b}").to_uppercase()
 }
 
-/// Convert a tiny-skia premultiplied Pixmap to straight RGBA bytes (for egui & clipboard).
 pub fn pixmap_to_straight_rgba(pm: &Pixmap) -> Vec<u8> {
     let mut out = Vec::with_capacity(pm.data().len());
     for px in pm.pixels() {
@@ -836,8 +1018,8 @@ fn draw_bento_card(
     card_bg: RgbaColor,
     hairline: RgbaColor,
 ) {
-    fill_rounded_rect(pm, x, y, w, h, 20.0, card_bg);
-    stroke_rounded_rect(pm, x, y, w, h, 20.0, hairline, 1.0);
+    fill_rounded_rect(pm, x, y, w, h, 22.0, card_bg);
+    stroke_rounded_rect(pm, x, y, w, h, 22.0, hairline, 1.0);
 }
 
 fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Option<tiny_skia::Path> {

@@ -1,4 +1,4 @@
-//! Native Apple-inspired egui desktop interface for CALCULADORA-XP/MEE6 by hansuke.
+//! Native Apple-inspired egui desktop interface for CALCULADORA-XP/MEE6 by hansuke (v2.0).
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -19,13 +19,15 @@ use crate::ocr::{analyze_rank_image, make_circular_avatar, RankOcrResult};
 use crate::renderer::{
     pixmap_to_straight_rgba, render_infographic, FontPack, CANVAS_H, CANVAS_W,
 };
-use crate::theme::{AppPalette, AppTheme, ChartTheme};
+use crate::theme::{AppPalette, AppTheme, ChartLayout, ChartTheme};
 
 pub struct Mee6PlannerApp {
-    // Language & Themes
+    // Language, Themes & Layout
     lang: Lang,
     app_theme: AppTheme,
     chart_theme: ChartTheme,
+    separate_png_theme: bool,
+    chart_layout: ChartLayout,
 
     // Inputs
     username: String,
@@ -60,8 +62,9 @@ pub struct Mee6PlannerApp {
 impl Mee6PlannerApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_native_ui_font(&cc.egui_ctx);
-        let app_theme = AppTheme::Dark;
-        let chart_theme = ChartTheme::Obsidian;
+        let app_theme = AppTheme::WatchUltra;
+        let chart_theme = ChartTheme::WatchUltra;
+        let chart_layout = ChartLayout::UltraRings;
         apply_app_theme(&cc.egui_ctx, app_theme);
 
         let default_dl = Local::now().naive_local() + Duration::days(10);
@@ -89,6 +92,8 @@ impl Mee6PlannerApp {
             lang,
             app_theme,
             chart_theme,
+            separate_png_theme: false,
+            chart_layout,
             username: "Player".to_string(),
             current_level: 45,
             current_level_xp: 7780,
@@ -147,13 +152,20 @@ impl Mee6PlannerApp {
             self.lang,
         );
 
+        let effective_chart_theme = if self.separate_png_theme {
+            self.chart_theme
+        } else {
+            self.app_theme.matching_chart_theme()
+        };
+
         if let Ok(fonts) = &self.fonts {
             let pm = render_infographic(
                 &self.cached_plan,
                 self.avatar.as_ref(),
                 fonts,
                 self.lang,
-                self.chart_theme,
+                effective_chart_theme,
+                self.chart_layout,
             );
             let rgba = pixmap_to_straight_rgba(&pm);
             let color_img =
@@ -443,8 +455,8 @@ impl eframe::App for Mee6PlannerApp {
         self.rebuild_if_dirty(ctx);
 
         let pal = self.app_theme.palette();
-        let accent = match self.cached_plan.mode {
-            PlanMode::Progression => pal.blue,
+        let mode_accent = match self.cached_plan.mode {
+            PlanMode::Progression => pal.accent,
             PlanMode::Regression => pal.red,
             PlanMode::Reached => pal.green,
         };
@@ -455,17 +467,17 @@ impl eframe::App for Mee6PlannerApp {
                 Frame::none()
                     .fill(pal.status_bar)
                     .stroke(Stroke::new(1.0_f32, pal.border))
-                    .inner_margin(Margin::symmetric(18.0, 7.0)),
+                    .inner_margin(Margin::symmetric(16.0, 7.0)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), egui::Sense::hover());
-                    ui.painter().circle_filled(dot_rect.center(), 3.5, accent);
+                    ui.painter().circle_filled(dot_rect.center(), 3.5, mode_accent);
                     ui.add_space(4.0);
                     ui.label(RichText::new(&self.status_msg).size(12.0).color(pal.text_secondary));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
-                            RichText::new("CALCULADORA-XP/MEE6 by hansuke")
+                            RichText::new("CALCULADORA-XP/MEE6 by hansuke • v2.0")
                                 .size(11.5)
                                 .color(pal.text_muted),
                         );
@@ -473,10 +485,10 @@ impl eframe::App for Mee6PlannerApp {
                 });
             });
 
-        // ---- Left Sidebar ----
+        // ---- Left Sidebar (Guided 4-step Apple Flow) ----
         egui::SidePanel::left("sidebar")
             .resizable(false)
-            .exact_width(326.0)
+            .exact_width(334.0)
             .frame(
                 Frame::none()
                     .fill(pal.sidebar)
@@ -487,29 +499,16 @@ impl eframe::App for Mee6PlannerApp {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        // Brand Header + Compact Language Switcher
+                        // Brand Header + PT | EN | ES
                         ui.horizontal(|ui| {
                             if let Some(logo) = &self.logo_tex {
                                 ui.image((logo.id(), Vec2::splat(38.0)));
-                            } else {
-                                Frame::none()
-                                    .fill(accent)
-                                    .rounding(Rounding::same(11.0))
-                                    .inner_margin(Margin::symmetric(10.0, 8.0))
-                                    .show(ui, |ui| {
-                                        ui.label(
-                                            RichText::new("XP")
-                                                .size(15.0)
-                                                .strong()
-                                                .color(Color32::WHITE),
-                                        );
-                                    });
                             }
                             ui.add_space(4.0);
                             ui.vertical(|ui| {
                                 ui.label(
                                     RichText::new("CALCULADORA-XP/MEE6")
-                                        .size(14.5)
+                                        .size(14.0)
                                         .strong()
                                         .color(pal.text_primary),
                                 );
@@ -518,7 +517,7 @@ impl eframe::App for Mee6PlannerApp {
                                         RichText::new("by hansuke")
                                             .size(11.5)
                                             .strong()
-                                            .color(accent),
+                                            .color(pal.accent),
                                     );
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         Frame::none()
@@ -542,7 +541,7 @@ impl eframe::App for Mee6PlannerApp {
                                                                 }),
                                                         )
                                                         .fill(if active {
-                                                            pal.blue
+                                                            pal.accent
                                                         } else {
                                                             Color32::TRANSPARENT
                                                         })
@@ -563,10 +562,10 @@ impl eframe::App for Mee6PlannerApp {
                             });
                         });
 
-                        ui.add_space(14.0);
+                        ui.add_space(12.0);
 
-                        // 1. Import Print Card
-                        section_card(ui, pal, self.lang.ui_sec_import(), |ui| {
+                        // STEP 1: Import Print
+                        step_card(ui, pal, "1", self.lang.ui_sec_import(), |ui| {
                             ui.columns(2, |cols| {
                                 let imp_txt = if self.ocr_busy {
                                     self.lang.ui_btn_reading()
@@ -594,7 +593,7 @@ impl eframe::App for Mee6PlannerApp {
                                         .strong()
                                         .color(Color32::WHITE),
                                 )
-                                .fill(pal.blue)
+                                .fill(pal.accent)
                                 .stroke(Stroke::NONE)
                                 .rounding(Rounding::same(10.0))
                                 .min_size(Vec2::new(cols[1].available_width(), 38.0));
@@ -604,31 +603,31 @@ impl eframe::App for Mee6PlannerApp {
                                 }
                             });
 
-                            ui.add_space(8.0);
+                            ui.add_space(7.0);
                             ui.horizontal(|ui| {
                                 keycap_pill(ui, pal, "Ctrl + V");
                                 ui.label(
                                     RichText::new(self.lang.ui_hint_drag())
-                                        .size(11.5)
+                                        .size(11.0)
                                         .color(pal.text_muted),
                                 );
                             });
                         });
 
-                        ui.add_space(12.0);
+                        ui.add_space(10.0);
 
-                        // 2. Profile Card
-                        section_card(ui, pal, self.lang.ui_sec_profile(), |ui| {
+                        // STEP 2: Profile, Levels & XP (unified & super clear)
+                        step_card(ui, pal, "2", self.lang.ui_sec_levels(), |ui| {
                             ui.horizontal(|ui| {
                                 if let Some(tex) = &self.avatar_tex {
-                                    ui.image((tex.id(), Vec2::splat(54.0)));
+                                    ui.image((tex.id(), Vec2::splat(48.0)));
                                 } else {
                                     let (rect, _) =
-                                        ui.allocate_exact_size(Vec2::splat(54.0), egui::Sense::hover());
-                                    ui.painter().circle_filled(rect.center(), 27.0, pal.input);
+                                        ui.allocate_exact_size(Vec2::splat(48.0), egui::Sense::hover());
+                                    ui.painter().circle_filled(rect.center(), 24.0, pal.input);
                                     ui.painter().circle_stroke(
                                         rect.center(),
-                                        27.0,
+                                        24.0,
                                         Stroke::new(1.0_f32, pal.border_strong),
                                     );
                                     let initials = extract_initials(&self.username);
@@ -636,18 +635,24 @@ impl eframe::App for Mee6PlannerApp {
                                         rect.center(),
                                         egui::Align2::CENTER_CENTER,
                                         initials,
-                                        egui::FontId::proportional(17.0),
+                                        egui::FontId::proportional(15.5),
                                         pal.text_primary,
                                     );
                                 }
-                                ui.add_space(6.0);
+                                ui.add_space(4.0);
                                 ui.vertical(|ui| {
-                                    ui.label(
-                                        RichText::new(self.lang.ui_avatar_opt())
-                                            .size(12.0)
-                                            .color(pal.text_secondary),
-                                    );
-                                    ui.add_space(4.0);
+                                    if ui
+                                        .add(
+                                            egui::TextEdit::singleline(&mut self.username)
+                                                .desired_width(ui.available_width())
+                                                .margin(Margin::symmetric(9.0, 6.0))
+                                                .hint_text(self.lang.ui_lbl_username()),
+                                        )
+                                        .changed()
+                                    {
+                                        self.dirty = true;
+                                    }
+                                    ui.add_space(3.0);
                                     ui.horizontal(|ui| {
                                         if subtle_button(ui, pal, self.lang.ui_btn_change()).clicked() {
                                             self.pick_avatar_dialog(ctx);
@@ -661,34 +666,13 @@ impl eframe::App for Mee6PlannerApp {
                             });
 
                             ui.add_space(10.0);
-                            ui.label(
-                                RichText::new(self.lang.ui_lbl_username())
-                                    .size(12.0)
-                                    .color(pal.text_secondary),
-                            );
-                            ui.add_space(3.0);
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut self.username)
-                                        .desired_width(ui.available_width())
-                                        .margin(Margin::symmetric(10.0, 8.0))
-                                        .hint_text("Ex: hansuke"),
-                                )
-                                .changed()
-                            {
-                                self.dirty = true;
-                            }
-                        });
 
-                        ui.add_space(12.0);
-
-                        // 3. Levels & XP Card
-                        section_card(ui, pal, self.lang.ui_sec_levels(), |ui| {
+                            // Level Current -> Level Target
                             ui.columns(2, |cols| {
                                 Frame::none()
                                     .fill(pal.input)
                                     .rounding(Rounding::same(10.0))
-                                    .inner_margin(Margin::symmetric(10.0, 8.0))
+                                    .inner_margin(Margin::symmetric(10.0, 7.0))
                                     .show(&mut cols[0], |ui| {
                                         ui.set_width(ui.available_width());
                                         ui.label(
@@ -712,7 +696,7 @@ impl eframe::App for Mee6PlannerApp {
                                 Frame::none()
                                     .fill(pal.input)
                                     .rounding(Rounding::same(10.0))
-                                    .inner_margin(Margin::symmetric(10.0, 8.0))
+                                    .inner_margin(Margin::symmetric(10.0, 7.0))
                                     .show(&mut cols[1], |ui| {
                                         ui.set_width(ui.available_width());
                                         ui.label(
@@ -734,7 +718,7 @@ impl eframe::App for Mee6PlannerApp {
                                     });
                             });
 
-                            ui.add_space(10.0);
+                            ui.add_space(9.0);
                             let max_xp = xp_for_level(self.current_level);
                             let lvl_pct = if max_xp > 0 {
                                 (self.current_level_xp as f32 / max_xp as f32).clamp(0.0, 1.0)
@@ -745,7 +729,7 @@ impl eframe::App for Mee6PlannerApp {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(self.lang.ui_lbl_current_xp())
-                                        .size(12.0)
+                                        .size(11.5)
                                         .color(pal.text_secondary),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -753,14 +737,14 @@ impl eframe::App for Mee6PlannerApp {
                                         RichText::new(format!("{:.1}%", lvl_pct * 100.0))
                                             .size(11.5)
                                             .strong()
-                                            .color(accent),
+                                            .color(mode_accent),
                                     );
                                 });
                             });
                             ui.add_space(3.0);
                             if ui
                                 .add_sized(
-                                    Vec2::new(ui.available_width(), 30.0),
+                                    Vec2::new(ui.available_width(), 28.0),
                                     egui::DragValue::new(&mut self.current_level_xp)
                                         .range(0..=max_xp)
                                         .speed(50.0)
@@ -771,7 +755,7 @@ impl eframe::App for Mee6PlannerApp {
                                 self.dirty = true;
                             }
 
-                            ui.add_space(6.0);
+                            ui.add_space(5.0);
                             let (bar_rect, _) = ui.allocate_exact_size(
                                 Vec2::new(ui.available_width(), 6.0),
                                 egui::Sense::hover(),
@@ -780,10 +764,10 @@ impl eframe::App for Mee6PlannerApp {
                             let mut fill_rect = bar_rect;
                             fill_rect.set_width((bar_rect.width() * lvl_pct).max(0.0));
                             if fill_rect.width() >= 2.0 {
-                                ui.painter().rect_filled(fill_rect, Rounding::same(3.0), accent);
+                                ui.painter().rect_filled(fill_rect, Rounding::same(3.0), mode_accent);
                             }
 
-                            ui.add_space(4.0);
+                            ui.add_space(3.0);
                             ui.label(
                                 RichText::new(self.lang.ui_max_level_xp(
                                     self.current_level,
@@ -794,15 +778,15 @@ impl eframe::App for Mee6PlannerApp {
                             );
                         });
 
-                        ui.add_space(12.0);
+                        ui.add_space(10.0);
 
-                        // 4. Deadline Card
-                        section_card(ui, pal, self.lang.ui_sec_deadline(), |ui| {
+                        // STEP 3: Optional Deadline
+                        step_card(ui, pal, "3", self.lang.ui_sec_deadline(), |ui| {
                             if ui
                                 .checkbox(
                                     &mut self.has_deadline,
                                     RichText::new(self.lang.ui_chk_deadline())
-                                        .size(13.0)
+                                        .size(12.5)
                                         .color(pal.text_primary),
                                 )
                                 .changed()
@@ -811,13 +795,7 @@ impl eframe::App for Mee6PlannerApp {
                             }
 
                             if self.has_deadline {
-                                ui.add_space(10.0);
-                                ui.label(
-                                    RichText::new(self.lang.ui_lbl_date())
-                                        .size(11.5)
-                                        .color(pal.text_secondary),
-                                );
-                                ui.add_space(3.0);
+                                ui.add_space(8.0);
                                 ui.horizontal(|ui| {
                                     let max_d = days_in_month(self.dl_year, self.dl_month);
                                     if ui
@@ -850,14 +828,7 @@ impl eframe::App for Mee6PlannerApp {
                                         self.dirty = true;
                                     }
                                 });
-
-                                ui.add_space(8.0);
-                                ui.label(
-                                    RichText::new(self.lang.ui_lbl_time())
-                                        .size(11.5)
-                                        .color(pal.text_secondary),
-                                );
-                                ui.add_space(3.0);
+                                ui.add_space(5.0);
                                 ui.horizontal(|ui| {
                                     if ui
                                         .add(
@@ -881,8 +852,7 @@ impl eframe::App for Mee6PlannerApp {
                                         self.dirty = true;
                                     }
                                 });
-
-                                ui.add_space(8.0);
+                                ui.add_space(6.0);
                                 ui.horizontal(|ui| {
                                     for (lbl, days) in [("+3d", 3), ("+7d", 7), ("+15d", 15), ("+30d", 30)] {
                                         if subtle_button(ui, pal, lbl).clicked() {
@@ -899,10 +869,45 @@ impl eframe::App for Mee6PlannerApp {
                             }
                         });
 
-                        ui.add_space(12.0);
+                        ui.add_space(10.0);
 
-                        // 5. Themes & Appearance Card (App + Result PNG)
-                        section_card(ui, pal, self.lang.ui_sec_themes(), |ui| {
+                        // STEP 4: Theme & Chart Style
+                        step_card(ui, pal, "4", self.lang.ui_sec_themes(), |ui| {
+                            ui.label(
+                                RichText::new(self.lang.ui_lbl_chart_layout())
+                                    .size(11.5)
+                                    .color(pal.text_secondary),
+                            );
+                            ui.add_space(4.0);
+                            ui.columns(3, |cols| {
+                                for (idx, layout) in ChartLayout::ALL.iter().enumerate() {
+                                    let active = self.chart_layout == *layout;
+                                    let btn = egui::Button::new(
+                                        RichText::new(layout.label(self.lang))
+                                            .size(11.0)
+                                            .strong()
+                                            .color(if active {
+                                                Color32::WHITE
+                                            } else {
+                                                pal.text_primary
+                                            }),
+                                    )
+                                    .fill(if active { pal.accent } else { pal.input })
+                                    .stroke(if active {
+                                        Stroke::NONE
+                                    } else {
+                                        Stroke::new(1.0_f32, pal.border)
+                                    })
+                                    .rounding(Rounding::same(8.0))
+                                    .min_size(Vec2::new(cols[idx].available_width(), 30.0));
+                                    if cols[idx].add(btn).clicked() && !active {
+                                        self.chart_layout = *layout;
+                                        self.dirty = true;
+                                    }
+                                }
+                            });
+
+                            ui.add_space(10.0);
                             ui.label(
                                 RichText::new(self.lang.ui_lbl_app_theme())
                                     .size(11.5)
@@ -913,15 +918,22 @@ impl eframe::App for Mee6PlannerApp {
                                 for (idx, theme) in AppTheme::ALL.iter().enumerate() {
                                     let col = idx % 2;
                                     let active = self.app_theme == *theme;
-                                    let btn = theme_pill_button(
+                                    if theme_swatch_button(
                                         &mut cols[col],
                                         pal,
                                         theme.label(self.lang),
+                                        theme.swatch(),
                                         active,
-                                    );
-                                    if btn.clicked() && !active {
+                                    )
+                                    .clicked()
+                                        && !active
+                                    {
                                         self.app_theme = *theme;
                                         apply_app_theme(ctx, self.app_theme);
+                                        if !self.separate_png_theme {
+                                            self.chart_theme = self.app_theme.matching_chart_theme();
+                                            self.dirty = true;
+                                        }
                                     }
                                     if idx < 2 {
                                         cols[col].add_space(4.0);
@@ -929,38 +941,52 @@ impl eframe::App for Mee6PlannerApp {
                                 }
                             });
 
-                            ui.add_space(10.0);
-
-                            ui.label(
-                                RichText::new(self.lang.ui_lbl_chart_theme())
-                                    .size(11.5)
-                                    .color(pal.text_secondary),
-                            );
-                            ui.add_space(4.0);
-                            ui.columns(2, |cols| {
-                                for (idx, theme) in ChartTheme::ALL.iter().enumerate() {
-                                    let col = idx % 2;
-                                    let active = self.chart_theme == *theme;
-                                    let btn = theme_pill_button(
-                                        &mut cols[col],
-                                        pal,
-                                        theme.label(self.lang),
-                                        active,
-                                    );
-                                    if btn.clicked() && !active {
-                                        self.chart_theme = *theme;
-                                        self.dirty = true;
-                                    }
-                                    if idx < 2 {
-                                        cols[col].add_space(4.0);
-                                    }
+                            ui.add_space(8.0);
+                            if ui
+                                .checkbox(
+                                    &mut self.separate_png_theme,
+                                    RichText::new(self.lang.ui_chk_separate_png_theme())
+                                        .size(11.5)
+                                        .color(pal.text_secondary),
+                                )
+                                .changed()
+                            {
+                                if !self.separate_png_theme {
+                                    self.chart_theme = self.app_theme.matching_chart_theme();
                                 }
-                            });
+                                self.dirty = true;
+                            }
+
+                            if self.separate_png_theme {
+                                ui.add_space(4.0);
+                                ui.columns(2, |cols| {
+                                    for (idx, theme) in ChartTheme::ALL.iter().enumerate() {
+                                        let col = idx % 2;
+                                        let active = self.chart_theme == *theme;
+                                        if theme_swatch_button(
+                                            &mut cols[col],
+                                            pal,
+                                            theme.label(self.lang),
+                                            theme.swatch(),
+                                            active,
+                                        )
+                                        .clicked()
+                                            && !active
+                                        {
+                                            self.chart_theme = *theme;
+                                            self.dirty = true;
+                                        }
+                                        if idx < 2 {
+                                            cols[col].add_space(4.0);
+                                        }
+                                    }
+                                });
+                            }
                         });
                     });
             });
 
-        // ---- Top Action Bar (responsive, zero overlap on compact windows) ----
+        // ---- Top Action Bar (responsive, zero overlap) ----
         egui::TopBottomPanel::top("top_bar")
             .frame(
                 Frame::none()
@@ -978,8 +1004,8 @@ impl eframe::App for Mee6PlannerApp {
                         self.lang.ui_badge_progression(
                             &self.lang.format_number(self.cached_plan.abs_xp_difference),
                         ),
-                        pal.blue,
-                        Color32::from_rgba_unmultiplied(pal.blue.r(), pal.blue.g(), pal.blue.b(), 30),
+                        pal.accent,
+                        Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 30),
                     ),
                     PlanMode::Regression => (
                         self.lang.ui_badge_regression(
@@ -1046,7 +1072,7 @@ impl eframe::App for Mee6PlannerApp {
                                 .strong()
                                 .color(Color32::WHITE),
                         )
-                        .fill(pal.blue)
+                        .fill(pal.accent)
                         .rounding(Rounding::same(10.0))
                         .min_size(Vec2::new(if compact_buttons { 98.0 } else { 164.0 }, 34.0));
                         if ui.add(save_btn).clicked() {
@@ -1104,10 +1130,7 @@ impl eframe::App for Mee6PlannerApp {
                                                 .rounding(Rounding::same(12.0)),
                                         );
                                     } else {
-                                        ui.label(
-                                            RichText::new("Font load error.")
-                                                .color(pal.red),
-                                        );
+                                        ui.label(RichText::new("Font load error.").color(pal.red));
                                     }
                                 },
                             );
@@ -1115,9 +1138,13 @@ impl eframe::App for Mee6PlannerApp {
                             ui.add_space(4.0);
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new(self.lang.ui_preview_caption())
-                                        .size(11.5)
-                                        .color(pal.text_muted),
+                                    RichText::new(format!(
+                                        "{} • {}",
+                                        self.lang.ui_preview_caption(),
+                                        self.chart_layout.label(self.lang)
+                                    ))
+                                    .size(11.5)
+                                    .color(pal.text_muted),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(
@@ -1146,7 +1173,7 @@ impl eframe::App for Mee6PlannerApp {
             painter.rect_stroke(
                 screen.shrink(20.0),
                 Rounding::same(18.0),
-                Stroke::new(2.0_f32, pal.blue),
+                Stroke::new(2.0_f32, pal.accent),
             );
             painter.text(
                 screen.center(),
@@ -1159,9 +1186,10 @@ impl eframe::App for Mee6PlannerApp {
     }
 }
 
-fn section_card(
+fn step_card(
     ui: &mut egui::Ui,
     pal: AppPalette,
+    step_num: &str,
     title: &str,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
@@ -1169,10 +1197,25 @@ fn section_card(
         .fill(pal.card)
         .stroke(Stroke::new(1.0_f32, pal.border))
         .rounding(Rounding::same(16.0))
-        .inner_margin(Margin::same(14.0))
+        .inner_margin(Margin::same(13.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).size(10.5).strong().color(pal.text_secondary));
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), egui::Sense::hover());
+                ui.painter().circle_filled(
+                    rect.center(),
+                    9.0,
+                    Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 38),
+                );
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    step_num,
+                    egui::FontId::proportional(10.5),
+                    pal.accent,
+                );
+                ui.label(RichText::new(title).size(10.5).strong().color(pal.text_secondary));
+            });
             ui.add_space(8.0);
             add_contents(ui);
         });
@@ -1180,40 +1223,46 @@ fn section_card(
 
 fn subtle_button(ui: &mut egui::Ui, pal: AppPalette, label: &str) -> egui::Response {
     ui.add(
-        egui::Button::new(RichText::new(label).size(11.5).color(pal.text_primary))
+        egui::Button::new(RichText::new(label).size(11.0).color(pal.text_primary))
             .fill(pal.input)
             .stroke(Stroke::new(1.0_f32, pal.border))
             .rounding(Rounding::same(8.0))
-            .min_size(Vec2::new(0.0, 26.0)),
+            .min_size(Vec2::new(0.0, 24.0)),
     )
 }
 
-fn theme_pill_button(
+fn theme_swatch_button(
     ui: &mut egui::Ui,
     pal: AppPalette,
     label: &str,
+    swatch: Color32,
     active: bool,
 ) -> egui::Response {
-    ui.add(
-        egui::Button::new(
-            RichText::new(label)
-                .size(11.5)
-                .strong()
-                .color(if active {
-                    Color32::WHITE
-                } else {
-                    pal.text_primary
-                }),
-        )
-        .fill(if active { pal.blue } else { pal.input })
-        .stroke(if active {
-            Stroke::NONE
-        } else {
-            Stroke::new(1.0_f32, pal.border)
-        })
-        .rounding(Rounding::same(8.0))
-        .min_size(Vec2::new(ui.available_width(), 28.0)),
-    )
+    let desired = Vec2::new(ui.available_width(), 30.0);
+    let (rect, response) = ui.allocate_exact_size(desired, egui::Sense::click());
+    let bg = if active {
+        Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 36)
+    } else if response.hovered() {
+        pal.input_hover
+    } else {
+        pal.input
+    };
+    let stroke = if active {
+        Stroke::new(1.5_f32, pal.accent)
+    } else {
+        Stroke::new(1.0_f32, pal.border)
+    };
+    ui.painter().rect(rect, Rounding::same(9.0), bg, stroke);
+    let dot_center = egui::pos2(rect.left() + 14.0, rect.center().y);
+    ui.painter().circle_filled(dot_center, 5.0, swatch);
+    ui.painter().text(
+        egui::pos2(rect.left() + 26.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(11.5),
+        if active { pal.text_primary } else { pal.text_secondary },
+    );
+    response
 }
 
 fn keycap_pill(ui: &mut egui::Ui, pal: AppPalette, text: &str) {
@@ -1223,7 +1272,7 @@ fn keycap_pill(ui: &mut egui::Ui, pal: AppPalette, text: &str) {
         .rounding(Rounding::same(6.0))
         .inner_margin(Margin::symmetric(7.0, 2.0))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).size(10.5).strong().color(pal.text_primary));
+            ui.label(RichText::new(text).size(10.0).strong().color(pal.text_primary));
         });
 }
 
@@ -1303,9 +1352,9 @@ fn apply_app_theme(ctx: &egui::Context, theme: AppTheme) {
     visuals.widgets.hovered.bg_fill = pal.input_hover;
     visuals.widgets.hovered.rounding = Rounding::same(9.0);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, pal.border_strong);
-    visuals.widgets.active.bg_fill = pal.blue;
+    visuals.widgets.active.bg_fill = pal.accent;
     visuals.widgets.active.rounding = Rounding::same(9.0);
-    visuals.selection.bg_fill = pal.blue;
+    visuals.selection.bg_fill = pal.accent;
     visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
 
     style.visuals = visuals;

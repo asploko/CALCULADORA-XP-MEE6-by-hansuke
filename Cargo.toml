@@ -1,6 +1,6 @@
 [package]
 name = "mee6-xp-planner"
-version = "1.4.1"
+version = "2.0.0"
 edition = "2021"
 description = "CALCULADORA-XP/MEE6 by hansuke - Calculadora de progressão/regressão de XP do MEE6 com infográfico Apple Bento Grid 1920x1080"
 

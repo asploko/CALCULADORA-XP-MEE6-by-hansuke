@@ -1,37 +1,80 @@
-//! Curated Apple-editorial themes for both the desktop App UI and the 1920x1080 PNG infographic.
+//! Curated Apple-editorial themes (Watch Ultra, Studio Green, Obsidian, Light)
+//! and infographic layout modes for CALCULADORA-XP/MEE6 by hansuke.
 
 use eframe::egui::Color32;
 
 use crate::i18n::Lang;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AppTheme {
-    Dark,
-    Light,
-    Midnight,
-    Graphite,
+pub enum ChartLayout {
+    /// Fusion of Option 2 (Apple Fitness Rings) + Option 5 (Keynote Giant Typography)
+    UltraRings,
+    /// Pure Option 5 (Editorial Apple Keynote Poster)
+    KeynotePoster,
+    /// Classic Apple Bento Grid (with full daily schedule grid when deadline is active)
+    BentoGrid,
 }
 
-impl AppTheme {
-    pub const ALL: [AppTheme; 4] = [
-        AppTheme::Dark,
-        AppTheme::Light,
-        AppTheme::Midnight,
-        AppTheme::Graphite,
+impl ChartLayout {
+    pub const ALL: [ChartLayout; 3] = [
+        ChartLayout::UltraRings,
+        ChartLayout::KeynotePoster,
+        ChartLayout::BentoGrid,
     ];
 
     pub fn label(self, lang: Lang) -> &'static str {
         match (self, lang) {
-            (AppTheme::Dark, Lang::Pt) => "Escuro",
-            (AppTheme::Dark, Lang::En) => "Dark",
-            (AppTheme::Dark, Lang::Es) => "Oscuro",
+            (ChartLayout::UltraRings, Lang::Pt) => "Ultra + Anéis",
+            (ChartLayout::UltraRings, Lang::En) => "Ultra Rings",
+            (ChartLayout::UltraRings, Lang::Es) => "Ultra Anillos",
+            (ChartLayout::KeynotePoster, _) => "Keynote",
+            (ChartLayout::BentoGrid, _) => "Bento Grid",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppTheme {
+    WatchUltra,
+    StudioGreen,
+    Obsidian,
+    Light,
+}
+
+impl AppTheme {
+    pub const ALL: [AppTheme; 4] = [
+        AppTheme::WatchUltra,
+        AppTheme::StudioGreen,
+        AppTheme::Obsidian,
+        AppTheme::Light,
+    ];
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        match (self, lang) {
+            (AppTheme::WatchUltra, _) => "Watch Ultra",
+            (AppTheme::StudioGreen, _) => "Studio Green",
+            (AppTheme::Obsidian, _) => "Obsidian",
             (AppTheme::Light, Lang::Pt) => "Claro",
             (AppTheme::Light, Lang::En) => "Light",
             (AppTheme::Light, Lang::Es) => "Claro",
-            (AppTheme::Midnight, _) => "Midnight",
-            (AppTheme::Graphite, Lang::Pt) => "Grafite",
-            (AppTheme::Graphite, Lang::En) => "Graphite",
-            (AppTheme::Graphite, Lang::Es) => "Grafito",
+        }
+    }
+
+    pub fn swatch(self) -> Color32 {
+        match self {
+            AppTheme::WatchUltra => Color32::from_rgb(255, 90, 31),
+            AppTheme::StudioGreen => Color32::from_rgb(52, 199, 89),
+            AppTheme::Obsidian => Color32::from_rgb(10, 132, 255),
+            AppTheme::Light => Color32::from_rgb(220, 220, 226),
+        }
+    }
+
+    pub fn matching_chart_theme(self) -> ChartTheme {
+        match self {
+            AppTheme::WatchUltra => ChartTheme::WatchUltra,
+            AppTheme::StudioGreen => ChartTheme::StudioGreen,
+            AppTheme::Obsidian => ChartTheme::Obsidian,
+            AppTheme::Light => ChartTheme::Light,
         }
     }
 
@@ -41,7 +84,45 @@ impl AppTheme {
 
     pub fn palette(self) -> AppPalette {
         match self {
-            AppTheme::Dark => AppPalette {
+            AppTheme::WatchUltra => AppPalette {
+                studio: Color32::from_rgb(5, 6, 7),
+                sidebar: Color32::from_rgb(13, 15, 18),
+                status_bar: Color32::from_rgb(10, 11, 14),
+                preview_frame: Color32::from_rgb(14, 16, 19),
+                card: Color32::from_rgb(20, 23, 27),
+                input: Color32::from_rgb(28, 31, 37),
+                input_hover: Color32::from_rgb(38, 42, 50),
+                pill: Color32::from_rgb(30, 34, 40),
+                track: Color32::from_rgb(40, 44, 52),
+                border: Color32::from_rgba_unmultiplied(255, 255, 255, 20),
+                border_strong: Color32::from_rgba_unmultiplied(255, 255, 255, 38),
+                text_primary: Color32::from_rgb(248, 249, 250),
+                text_secondary: Color32::from_rgb(154, 160, 170),
+                text_muted: Color32::from_rgb(108, 114, 124),
+                accent: Color32::from_rgb(255, 90, 31),   // International Orange
+                red: Color32::from_rgb(255, 69, 58),
+                green: Color32::from_rgb(50, 215, 75),
+            },
+            AppTheme::StudioGreen => AppPalette {
+                studio: Color32::from_rgb(6, 10, 8),
+                sidebar: Color32::from_rgb(11, 18, 15),
+                status_bar: Color32::from_rgb(9, 14, 12),
+                preview_frame: Color32::from_rgb(13, 21, 17),
+                card: Color32::from_rgb(18, 28, 23),
+                input: Color32::from_rgb(25, 38, 32),
+                input_hover: Color32::from_rgb(33, 50, 42),
+                pill: Color32::from_rgb(27, 42, 35),
+                track: Color32::from_rgb(34, 52, 43),
+                border: Color32::from_rgba_unmultiplied(180, 235, 205, 24),
+                border_strong: Color32::from_rgba_unmultiplied(180, 235, 205, 44),
+                text_primary: Color32::from_rgb(246, 252, 248),
+                text_secondary: Color32::from_rgb(144, 168, 155),
+                text_muted: Color32::from_rgb(102, 126, 114),
+                accent: Color32::from_rgb(52, 199, 89),   // Apple Emerald
+                red: Color32::from_rgb(255, 69, 58),
+                green: Color32::from_rgb(99, 230, 190),
+            },
+            AppTheme::Obsidian => AppPalette {
                 studio: Color32::from_rgb(7, 7, 9),
                 sidebar: Color32::from_rgb(14, 14, 17),
                 status_bar: Color32::from_rgb(11, 11, 13),
@@ -56,7 +137,7 @@ impl AppTheme {
                 text_primary: Color32::from_rgb(245, 245, 247),
                 text_secondary: Color32::from_rgb(152, 152, 157),
                 text_muted: Color32::from_rgb(108, 108, 114),
-                blue: Color32::from_rgb(10, 132, 255),
+                accent: Color32::from_rgb(10, 132, 255),
                 red: Color32::from_rgb(255, 69, 58),
                 green: Color32::from_rgb(48, 209, 88),
             },
@@ -75,47 +156,9 @@ impl AppTheme {
                 text_primary: Color32::from_rgb(29, 29, 31),
                 text_secondary: Color32::from_rgb(99, 99, 102),
                 text_muted: Color32::from_rgb(134, 134, 139),
-                blue: Color32::from_rgb(0, 122, 255),
+                accent: Color32::from_rgb(0, 113, 227),
                 red: Color32::from_rgb(255, 59, 48),
                 green: Color32::from_rgb(40, 205, 65),
-            },
-            AppTheme::Midnight => AppPalette {
-                studio: Color32::from_rgb(5, 8, 18),
-                sidebar: Color32::from_rgb(10, 15, 30),
-                status_bar: Color32::from_rgb(8, 12, 24),
-                preview_frame: Color32::from_rgb(11, 17, 34),
-                card: Color32::from_rgb(16, 24, 44),
-                input: Color32::from_rgb(23, 34, 60),
-                input_hover: Color32::from_rgb(31, 46, 78),
-                pill: Color32::from_rgb(24, 36, 62),
-                track: Color32::from_rgb(30, 44, 74),
-                border: Color32::from_rgba_unmultiplied(148, 185, 255, 24),
-                border_strong: Color32::from_rgba_unmultiplied(148, 185, 255, 44),
-                text_primary: Color32::from_rgb(242, 246, 255),
-                text_secondary: Color32::from_rgb(148, 163, 194),
-                text_muted: Color32::from_rgb(102, 118, 148),
-                blue: Color32::from_rgb(56, 152, 255),
-                red: Color32::from_rgb(255, 79, 68),
-                green: Color32::from_rgb(48, 209, 88),
-            },
-            AppTheme::Graphite => AppPalette {
-                studio: Color32::from_rgb(16, 17, 20),
-                sidebar: Color32::from_rgb(22, 24, 29),
-                status_bar: Color32::from_rgb(19, 20, 24),
-                preview_frame: Color32::from_rgb(24, 26, 32),
-                card: Color32::from_rgb(31, 34, 41),
-                input: Color32::from_rgb(40, 44, 53),
-                input_hover: Color32::from_rgb(50, 55, 66),
-                pill: Color32::from_rgb(42, 46, 56),
-                track: Color32::from_rgb(48, 52, 62),
-                border: Color32::from_rgba_unmultiplied(255, 255, 255, 20),
-                border_strong: Color32::from_rgba_unmultiplied(255, 255, 255, 38),
-                text_primary: Color32::from_rgb(244, 244, 246),
-                text_secondary: Color32::from_rgb(162, 166, 176),
-                text_muted: Color32::from_rgb(118, 122, 132),
-                blue: Color32::from_rgb(10, 132, 255),
-                red: Color32::from_rgb(255, 69, 58),
-                green: Color32::from_rgb(48, 209, 88),
             },
         }
     }
@@ -137,42 +180,91 @@ pub struct AppPalette {
     pub text_primary: Color32,
     pub text_secondary: Color32,
     pub text_muted: Color32,
-    pub blue: Color32,
+    pub accent: Color32,
     pub red: Color32,
     pub green: Color32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChartTheme {
+    WatchUltra,
+    StudioGreen,
     Obsidian,
-    Snow,
-    Midnight,
-    Graphite,
+    Light,
 }
 
 impl ChartTheme {
     pub const ALL: [ChartTheme; 4] = [
+        ChartTheme::WatchUltra,
+        ChartTheme::StudioGreen,
         ChartTheme::Obsidian,
-        ChartTheme::Snow,
-        ChartTheme::Midnight,
-        ChartTheme::Graphite,
+        ChartTheme::Light,
     ];
 
     pub fn label(self, lang: Lang) -> &'static str {
         match (self, lang) {
+            (ChartTheme::WatchUltra, _) => "Watch Ultra",
+            (ChartTheme::StudioGreen, _) => "Studio Green",
             (ChartTheme::Obsidian, _) => "Obsidian",
-            (ChartTheme::Snow, Lang::Pt) => "Claro",
-            (ChartTheme::Snow, Lang::En) => "Light",
-            (ChartTheme::Snow, Lang::Es) => "Claro",
-            (ChartTheme::Midnight, _) => "Midnight",
-            (ChartTheme::Graphite, Lang::Pt) => "Grafite",
-            (ChartTheme::Graphite, Lang::En) => "Graphite",
-            (ChartTheme::Graphite, Lang::Es) => "Grafito",
+            (ChartTheme::Light, Lang::Pt) => "Claro",
+            (ChartTheme::Light, Lang::En) => "Light",
+            (ChartTheme::Light, Lang::Es) => "Claro",
+        }
+    }
+
+    pub fn swatch(self) -> Color32 {
+        match self {
+            ChartTheme::WatchUltra => Color32::from_rgb(255, 90, 31),
+            ChartTheme::StudioGreen => Color32::from_rgb(52, 199, 89),
+            ChartTheme::Obsidian => Color32::from_rgb(10, 132, 255),
+            ChartTheme::Light => Color32::from_rgb(220, 220, 226),
         }
     }
 
     pub fn palette(self) -> ChartPalette {
         match self {
+            ChartTheme::WatchUltra => ChartPalette {
+                bg: (0, 0, 0, 255),
+                card: (18, 20, 23, 255),
+                tile: (26, 29, 34, 255),
+                tile_today: (34, 38, 44, 255),
+                track: (40, 44, 50, 255),
+                avatar_bg: (28, 31, 36, 255),
+                hairline: (255, 255, 255, 22),
+                hairline_strong: (255, 255, 255, 42),
+                text_primary: (255, 255, 255, 255),
+                text_soft: (230, 234, 240, 255),
+                text_secondary: (146, 152, 162, 255),
+                text_muted: (102, 108, 118, 255),
+                primary_accent: (255, 90, 31, 255),   // International Orange
+                secondary_accent: (50, 215, 75, 255), // Technical Green
+                tertiary_accent: (100, 210, 255, 255), // Ice Cyan
+                red: (255, 69, 58, 255),
+                green: (50, 215, 75, 255),
+                orange: (255, 179, 64, 255),
+                pill_alpha: 38,
+            },
+            ChartTheme::StudioGreen => ChartPalette {
+                bg: (8, 13, 11, 255),
+                card: (17, 26, 22, 255),
+                tile: (24, 36, 31, 255),
+                tile_today: (30, 46, 39, 255),
+                track: (32, 48, 40, 255),
+                avatar_bg: (24, 38, 32, 255),
+                hairline: (180, 225, 200, 28),
+                hairline_strong: (180, 225, 200, 52),
+                text_primary: (248, 252, 250, 255),
+                text_soft: (224, 240, 232, 255),
+                text_secondary: (140, 162, 150, 255),
+                text_muted: (98, 120, 108, 255),
+                primary_accent: (52, 199, 89, 255),    // Apple Emerald
+                secondary_accent: (99, 230, 190, 255), // Soft Mint
+                tertiary_accent: (99, 230, 190, 255),
+                red: (255, 69, 58, 255),
+                green: (52, 199, 89, 255),
+                orange: (255, 179, 64, 255),
+                pill_alpha: 38,
+            },
             ChartTheme::Obsidian => ChartPalette {
                 bg: (0, 0, 0, 255),
                 card: (17, 17, 17, 255),
@@ -186,13 +278,15 @@ impl ChartTheme {
                 text_soft: (229, 229, 234, 255),
                 text_secondary: (142, 142, 147, 255),
                 text_muted: (99, 99, 102, 255),
-                blue: (10, 132, 255, 255),
+                primary_accent: (10, 132, 255, 255),
+                secondary_accent: (48, 209, 88, 255),
+                tertiary_accent: (100, 210, 255, 255),
                 red: (255, 69, 58, 255),
                 green: (48, 209, 88, 255),
                 orange: (255, 159, 10, 255),
                 pill_alpha: 36,
             },
-            ChartTheme::Snow => ChartPalette {
+            ChartTheme::Light => ChartPalette {
                 bg: (245, 245, 247, 255),
                 card: (255, 255, 255, 255),
                 tile: (245, 245, 247, 255),
@@ -205,49 +299,13 @@ impl ChartTheme {
                 text_soft: (58, 58, 60, 255),
                 text_secondary: (110, 110, 115, 255),
                 text_muted: (142, 142, 147, 255),
-                blue: (0, 122, 255, 255),
+                primary_accent: (0, 113, 227, 255),
+                secondary_accent: (36, 178, 62, 255),
+                tertiary_accent: (0, 113, 227, 255),
                 red: (255, 59, 48, 255),
                 green: (36, 178, 62, 255),
                 orange: (235, 138, 0, 255),
                 pill_alpha: 28,
-            },
-            ChartTheme::Midnight => ChartPalette {
-                bg: (5, 8, 18, 255),
-                card: (13, 20, 38, 255),
-                tile: (20, 30, 54, 255),
-                tile_today: (25, 38, 68, 255),
-                track: (30, 44, 74, 255),
-                avatar_bg: (22, 34, 60, 255),
-                hairline: (148, 185, 255, 26),
-                hairline_strong: (148, 185, 255, 52),
-                text_primary: (255, 255, 255, 255),
-                text_soft: (224, 234, 255, 255),
-                text_secondary: (144, 162, 196, 255),
-                text_muted: (102, 118, 150, 255),
-                blue: (56, 152, 255, 255),
-                red: (255, 79, 68, 255),
-                green: (48, 209, 88, 255),
-                orange: (255, 159, 10, 255),
-                pill_alpha: 38,
-            },
-            ChartTheme::Graphite => ChartPalette {
-                bg: (18, 19, 22, 255),
-                card: (28, 30, 35, 255),
-                tile: (36, 39, 46, 255),
-                tile_today: (44, 48, 56, 255),
-                track: (52, 56, 66, 255),
-                avatar_bg: (40, 44, 52, 255),
-                hairline: (255, 255, 255, 22),
-                hairline_strong: (255, 255, 255, 42),
-                text_primary: (255, 255, 255, 255),
-                text_soft: (232, 234, 238, 255),
-                text_secondary: (158, 162, 172, 255),
-                text_muted: (116, 120, 130, 255),
-                blue: (10, 132, 255, 255),
-                red: (255, 69, 58, 255),
-                green: (48, 209, 88, 255),
-                orange: (255, 159, 10, 255),
-                pill_alpha: 38,
             },
         }
     }
@@ -267,7 +325,9 @@ pub struct ChartPalette {
     pub text_soft: (u8, u8, u8, u8),
     pub text_secondary: (u8, u8, u8, u8),
     pub text_muted: (u8, u8, u8, u8),
-    pub blue: (u8, u8, u8, u8),
+    pub primary_accent: (u8, u8, u8, u8),
+    pub secondary_accent: (u8, u8, u8, u8),
+    pub tertiary_accent: (u8, u8, u8, u8),
     pub red: (u8, u8, u8, u8),
     pub green: (u8, u8, u8, u8),
     pub orange: (u8, u8, u8, u8),
