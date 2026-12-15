@@ -381,64 +381,83 @@ pub fn make_circular_avatar(src: &RgbaImage, output_size: u32) -> RgbaImage {
 }
 
 /// Detect and crop the circular avatar on the left side of a MEE6 `/rank` screenshot.
-/// Uses foreground-vs-card-background detection anchored on the clean left/vertical edges
-/// so the avatar stays perfectly centered even with varying screenshot crops or status dots.
+/// Filters out BOTH the inner card background (`#090A0B`) AND the outer Discord chat border
+/// (`#23272A`), then anchors the circle on the clean top/bottom/left edges so the avatar
+/// fills 100% of the output circle with zero dark margin.
 pub fn extract_mee6_avatar(card: &RgbaImage, output_size: u32) -> RgbaImage {
     let (w, h) = card.dimensions();
-    let mut cx = (w as f32 * 0.150).round() as i32;
+    let mut cx = (w as f32 * 0.133).round() as i32;
     let mut cy = (h as f32 * 0.500).round() as i32;
-    let mut r = (h as f32 * 0.360).round().max(16.0) as i32;
+    let mut r = (h as f32 * 0.280).round().max(16.0) as i32;
 
     if w >= 120 && h >= 60 {
-        // Sample the uniform inner card background between the avatar and RANK text
-        let bg_x = ((w as f32 * 0.27).round() as u32).min(w - 1);
-        let bg_y = ((h as f32 * 0.18).round() as u32).min(h - 1);
-        let bg = card.get_pixel(bg_x, bg_y).0;
+        // Sample BOTH the inner card background and the outer screenshot margin
+        let in_x = ((w as f32 * 0.27).round() as u32).min(w - 1);
+        let in_y = ((h as f32 * 0.20).round() as u32).min(h - 1);
+        let inner_bg = card.get_pixel(in_x, in_y).0;
+
+        let out_x = ((w as f32 * 0.01).round() as u32).min(w - 1);
+        let out_y = ((h as f32 * 0.02).round() as u32).min(h - 1);
+        let outer_bg = card.get_pixel(out_x, out_y).0;
 
         let roi_x1 = (w as f32 * 0.02).floor() as u32;
-        let roi_x2 = ((w as f32 * 0.29).ceil() as u32).min(w);
+        let roi_x2 = ((w as f32 * 0.28).ceil() as u32).min(w);
         let roi_y1 = (h as f32 * 0.08).floor() as u32;
         let roi_y2 = ((h as f32 * 0.92).ceil() as u32).min(h);
+        let roi_w = roi_x2.saturating_sub(roi_x1) as usize;
+        let roi_h = roi_y2.saturating_sub(roi_y1) as usize;
 
-        let mut min_x = u32::MAX;
-        let mut max_x = 0u32;
-        let mut min_y = u32::MAX;
-        let mut max_y = 0u32;
-        let mut fg_count = 0u32;
+        if roi_w > 10 && roi_h > 10 {
+            let mut row_counts = vec![0u32; roi_h];
+            let mut col_counts = vec![0u32; roi_w];
+            let thresh2 = 32 * 32;
 
-        for y in roi_y1..roi_y2 {
-            for x in roi_x1..roi_x2 {
-                let p = card.get_pixel(x, y).0;
-                let dr = p[0] as i32 - bg[0] as i32;
-                let dg = p[1] as i32 - bg[1] as i32;
-                let db = p[2] as i32 - bg[2] as i32;
-                if dr * dr + dg * dg + db * db > 35 * 35 {
-                    min_x = min_x.min(x);
-                    max_x = max_x.max(x);
-                    min_y = min_y.min(y);
-                    max_y = max_y.max(y);
-                    fg_count += 1;
+            for ry in 0..roi_h {
+                let y = roi_y1 + ry as u32;
+                for rx in 0..roi_w {
+                    let x = roi_x1 + rx as u32;
+                    let p = card.get_pixel(x, y).0;
+
+                    let di_r = p[0] as i32 - inner_bg[0] as i32;
+                    let di_g = p[1] as i32 - inner_bg[1] as i32;
+                    let di_b = p[2] as i32 - inner_bg[2] as i32;
+                    let d_in = di_r * di_r + di_g * di_g + di_b * di_b;
+
+                    let do_r = p[0] as i32 - outer_bg[0] as i32;
+                    let do_g = p[1] as i32 - outer_bg[1] as i32;
+                    let do_b = p[2] as i32 - outer_bg[2] as i32;
+                    let d_out = do_r * do_r + do_g * do_g + do_b * do_b;
+
+                    if d_in > thresh2 && d_out > thresh2 {
+                        row_counts[ry] += 1;
+                        col_counts[rx] += 1;
+                    }
                 }
             }
-        }
 
-        let span_y = max_y.saturating_sub(min_y);
-        let span_x = max_x.saturating_sub(min_x);
-        // Accept detection when a well-formed circular region is found
-        if fg_count > 400
-            && span_y >= (h as f32 * 0.45) as u32
-            && span_y <= (h as f32 * 0.88) as u32
-            && span_x >= (span_y as f32 * 0.80) as u32
-            && span_x <= (span_y as f32 * 1.25) as u32
-        {
-            let det_r = (span_y as f32 * 0.5).round() as i32;
-            let det_cy = (min_y + max_y) as i32 / 2;
-            // Anchor horizontally from the clean left edge (+ radius) to ignore the bottom-right status dot
-            let det_cx = min_x as i32 + det_r;
-            cx = det_cx;
-            cy = det_cy;
-            // Slightly inset by 4% to trim the outer dark border ring cleanly
-            r = ((det_r as f32) * 0.96).round().max(16.0) as i32;
+            let min_px = 6u32;
+            let first_y = row_counts.iter().position(|&c| c >= min_px);
+            let last_y = row_counts.iter().rposition(|&c| c >= min_px);
+            let first_x = col_counts.iter().position(|&c| c >= min_px);
+            let last_x = col_counts.iter().rposition(|&c| c >= min_px);
+
+            if let (Some(fy), Some(ly), Some(fx), Some(lx)) = (first_y, last_y, first_x, last_x) {
+                let span_y = (ly - fy) as u32;
+                let span_x = (lx - fx) as u32;
+                if span_y >= (h as f32 * 0.35) as u32
+                    && span_y <= (h as f32 * 0.85) as u32
+                    && span_x >= (span_y as f32 * 0.75) as u32
+                    && span_x <= (span_y as f32 * 1.30) as u32
+                {
+                    let min_x = roi_x1 + fx as u32;
+                    let min_y = roi_y1 + fy as u32;
+                    let max_y = roi_y1 + ly as u32;
+                    let det_r = (max_y - min_y) as f32 * 0.5;
+                    cy = ((min_y + max_y) as f32 * 0.5).round() as i32;
+                    cx = (min_x as f32 + det_r).round() as i32;
+                    r = (det_r * 0.985).round().max(16.0) as i32;
+                }
+            }
         }
     }
 
