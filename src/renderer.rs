@@ -225,7 +225,7 @@ pub fn render_infographic(
     }
 
     // Top-right Brand Pill with embedded logo
-    let badge_text = "CALCULADORA-XP/MEE6 by hansuke";
+    let badge_text = "MEE6 Dynamic Insland by hansuke";
     let logo_sz: u32 = 24;
     let text_w = measure_text(&fonts.semibold, 13.5, badge_text, 0.0);
     let badge_w = 14.0 + logo_sz as f32 + 10.0 + text_w + 18.0;

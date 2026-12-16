@@ -1,40 +1,46 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod app;
 mod config;
 mod i18n;
+mod island_app;
+mod island_theme;
 mod math;
+mod mee6_api;
 mod ocr;
 mod renderer;
 mod sound;
+mod spring;
+mod startup;
 mod theme;
 mod update_check;
 
-use std::sync::Arc;
+use eframe::egui::{self, IconData};
+use island_app::{DynamicIslandApp, CANVAS_H, CANVAS_W};
 
-use eframe::egui;
-
-const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
-
-fn load_window_icon() -> Option<egui::IconData> {
-    let img = image::load_from_memory(LOGO_PNG).ok()?.to_rgba8();
-    let (width, height) = img.dimensions();
-    Some(egui::IconData {
+fn load_app_icon() -> Option<IconData> {
+    let bytes = include_bytes!("../assets/logo.png");
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    Some(IconData {
         rgba: img.into_raw(),
-        width,
-        height,
+        width: w,
+        height: h,
     })
 }
 
 fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("CALCULADORA-XP/MEE6 by hansuke")
-        .with_inner_size([1040.0, 640.0])
-        .with_min_inner_size([840.0, 540.0])
+        .with_title("MEE6 Dynamic Insland by hansuke")
+        .with_inner_size([CANVAS_W, CANVAS_H])
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_always_on_top()
+        .with_taskbar(false)
+        .with_resizable(false)
         .with_drag_and_drop(true);
 
-    if let Some(icon) = load_window_icon() {
-        viewport = viewport.with_icon(Arc::new(icon));
+    if let Some(icon) = load_app_icon() {
+        viewport = viewport.with_icon(icon);
     }
 
     let options = eframe::NativeOptions {
@@ -43,8 +49,8 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "CALCULADORA-XP/MEE6 by hansuke",
+        "MEE6 Dynamic Insland by hansuke",
         options,
-        Box::new(|cc| Ok(Box::new(app::Mee6PlannerApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(DynamicIslandApp::new(cc)))),
     )
 }

@@ -420,7 +420,7 @@ pub fn build_discord_markdown(plan: &XPPlan, lang: Lang) -> String {
     lines.push(fmt_sc(&plan.optimistic, "🟢"));
     lines.push(fmt_sc(&plan.medium, "🔵"));
     lines.push(fmt_sc(&plan.conservative, "🟠"));
-    lines.push("-# CALCULADORA-XP/MEE6 by hansuke".to_string());
+    lines.push("-# MEE6 Dynamic Insland by hansuke".to_string());
     lines.join("\n")
 }
 

@@ -1,0 +1,1843 @@
+//! MEE6 Dynamic Insland by hansuke
+//! Dynamic Island nativa em Rust para Windows, 100% focada em conectar ao seu
+//! servidor Discord via MEE6 para acompanhar seu XP ao vivo e prever quando você
+//! vai atingir o nível desejado.
+
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration as StdDuration, Instant};
+
+use arboard::Clipboard;
+use chrono::{Datelike, Duration, Local, NaiveDate};
+use eframe::egui::{
+    self, Align2, Color32, ColorImage, FontId, Pos2, Rect, RichText, Rounding, Sense, Stroke,
+    TextureHandle, TextureOptions, Ui, Vec2, ViewportCommand,
+};
+
+use crate::config::{load_config, save_config, IslandConfig};
+use crate::i18n::Lang;
+use crate::island_theme::{IslandPalette, IslandPosition, IslandShape, IslandTheme, SpectrumStyle};
+use crate::math::{
+    build_discord_markdown, calculate_xp_plan, format_minutes, format_xp_number, xp_for_level,
+    DeadlineMode, Milestone, PlanMode, XPPlan,
+};
+use crate::mee6_api::{self, Mee6SyncData};
+use crate::sound::{self, AlertSound};
+use crate::spring::{AnimStyle, IslandPhysics};
+use crate::startup;
+use crate::update_check;
+
+pub const CANVAS_W: f32 = 540.0;
+pub const CANVAS_H: f32 = 380.0;
+const STUDIO_W: f32 = 960.0;
+const STUDIO_H: f32 = 534.0;
+const COOLDOWN_SECS: f32 = 60.0;
+const NUM_TABS: usize = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScheduleMode {
+    Free,
+    TargetDate,
+    DailyHours,
+}
+
+impl ScheduleMode {
+    fn from_u8(v: u8) -> Self {
+        match v {
+            1 => ScheduleMode::TargetDate,
+            2 => ScheduleMode::DailyHours,
+            _ => ScheduleMode::Free,
+        }
+    }
+    fn to_u8(self) -> u8 {
+        match self {
+            ScheduleMode::Free => 0,
+            ScheduleMode::TargetDate => 1,
+            ScheduleMode::DailyHours => 2,
+        }
+    }
+}
+
+pub struct DynamicIslandApp {
+    // Aparência & sistema
+    lang: Lang,
+    island_theme: IslandTheme,
+    island_shape: IslandShape,
+    island_position: IslandPosition,
+    anim_style: AnimStyle,
+    spectrum_style: SpectrumStyle,
+    hover_expand: bool,
+    free_position: Option<(i32, i32)>,
+    drag_offset: Option<Vec2>,
+    run_on_startup: bool,
+    studio_mode: bool,
+
+    // Conexão MEE6 / Discord
+    discord_guild_id: String,
+    discord_user_query: String,
+    auto_sync_discord: bool,
+    connected_guild_name: Option<String>,
+    connected_rank: Option<usize>,
+    last_sync_clock: Option<String>,
+    sync_error: Option<String>,
+    sync_rx: Option<Receiver<Result<Mee6SyncData, String>>>,
+    sync_busy: bool,
+    last_auto_sync: Instant,
+
+    // Dados ao vivo do jogador + alvo de previsão
+    username: String,
+    current_level: u32,
+    current_xp: u64,
+    target_level: u32,
+    schedule_mode: ScheduleMode,
+    deadline_day: u32,
+    deadline_month: u32,
+    deadline_year: i32,
+    deadline_hour: u32,
+    deadline_minute: u32,
+    daily_hours: f32,
+    milestones: Vec<Milestone>,
+    avatar_tex: Option<TextureHandle>,
+
+    // Timer opcional de 1 minuto (cooldown MEE6)
+    timer_running: bool,
+    timer_remaining: f32,
+    sound_enabled: bool,
+    alert_sound: AlertSound,
+    alert_flash_until: Option<Instant>,
+
+    // Física, Hover, Abas e Win32 Clip Region
+    physics: IslandPhysics,
+    active_tab: usize,
+    expanded: bool,
+    hover_since: Option<Instant>,
+    leave_since: Option<Instant>,
+    last_scroll_switch: Instant,
+    last_frame: Instant,
+    start_time: Instant,
+    position_dirty: bool,
+    window_outer_pos: Option<Pos2>,
+    #[cfg(windows)]
+    hwnd: windows::Win32::Foundation::HWND,
+    last_rgn_key: (i32, i32, i32, i32, i32, bool),
+
+    // Toast & Update checker
+    toast_text: Option<String>,
+    toast_until: Option<Instant>,
+    update_rx: Option<Receiver<Option<String>>>,
+    available_update: Option<String>,
+    config_dirty_since: Option<Instant>,
+}
+
+impl DynamicIslandApp {
+    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+        let cfg = load_config();
+        let now = Local::now();
+        let fallback_date = now.date_naive() + Duration::days(7);
+
+        let (dl_d, dl_m, dl_y) = if NaiveDate::from_ymd_opt(
+            cfg.deadline_year,
+            cfg.deadline_month,
+            cfg.deadline_day,
+        )
+        .is_some()
+        {
+            (cfg.deadline_day, cfg.deadline_month, cfg.deadline_year)
+        } else {
+            (fallback_date.day(), fallback_date.month(), fallback_date.year())
+        };
+
+        let (utx, urx) = mpsc::channel();
+        thread::spawn(move || {
+            let latest = update_check::check_latest_release(env!("CARGO_PKG_VERSION"));
+            let _ = utx.send(latest);
+        });
+
+        let now_inst = Instant::now();
+        startup::set_run_on_startup(cfg.run_on_startup);
+
+        let has_saved_server = !cfg.discord_guild_id.trim().is_empty()
+            && !cfg.discord_user_query.trim().is_empty();
+
+        let mut app = Self {
+            lang: cfg.lang,
+            island_theme: cfg.island_theme,
+            island_shape: cfg.island_shape,
+            island_position: cfg.island_position,
+            anim_style: cfg.anim_style,
+            spectrum_style: cfg.spectrum_style,
+            hover_expand: cfg.hover_expand,
+            free_position: cfg.free_position,
+            drag_offset: None,
+            run_on_startup: cfg.run_on_startup,
+            studio_mode: false,
+
+            discord_guild_id: cfg.discord_guild_id,
+            discord_user_query: cfg.discord_user_query,
+            auto_sync_discord: cfg.auto_sync_discord,
+            connected_guild_name: None,
+            connected_rank: None,
+            last_sync_clock: None,
+            sync_error: None,
+            sync_rx: None,
+            sync_busy: false,
+            last_auto_sync: now_inst,
+
+            username: cfg.username,
+            current_level: cfg.current_level,
+            current_xp: cfg.current_xp,
+            target_level: cfg.target_level,
+            schedule_mode: ScheduleMode::from_u8(cfg.schedule_mode),
+            deadline_day: dl_d,
+            deadline_month: dl_m,
+            deadline_year: dl_y,
+            deadline_hour: cfg.deadline_hour,
+            deadline_minute: cfg.deadline_minute,
+            daily_hours: cfg.daily_hours,
+            milestones: cfg.milestones,
+            avatar_tex: None,
+
+            timer_running: false,
+            timer_remaining: COOLDOWN_SECS,
+            sound_enabled: cfg.sound_enabled,
+            alert_sound: cfg.alert_sound,
+            alert_flash_until: None,
+
+            physics: IslandPhysics::new(274.0, 38.0),
+            // Se ainda não conectou a nenhum servidor, abre direto na aba Conectar!
+            active_tab: if has_saved_server { 0 } else { 2 },
+            expanded: !has_saved_server,
+            hover_since: None,
+            leave_since: None,
+            last_scroll_switch: now_inst,
+            last_frame: now_inst,
+            start_time: now_inst,
+            position_dirty: true,
+            window_outer_pos: None,
+            #[cfg(windows)]
+            hwnd: {
+                use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                let RawWindowHandle::Win32(handle) = _cc.window_handle().unwrap().as_raw() else {
+                    unreachable!("Expected a Win32 window")
+                };
+                windows::Win32::Foundation::HWND(handle.hwnd.get() as _)
+            },
+            last_rgn_key: (0, 0, 0, 0, 0, false),
+
+            toast_text: Some(if has_saved_server {
+                "Sincronizando com o MEE6...".to_string()
+            } else {
+                "Conecte seu servidor MEE6!".to_string()
+            }),
+            toast_until: Some(now_inst + StdDuration::from_secs(3)),
+            update_rx: Some(urx),
+            available_update: None,
+            config_dirty_since: None,
+        };
+
+        if has_saved_server {
+            app.start_discord_sync(false);
+        }
+        app
+    }
+
+    fn is_connected(&self) -> bool {
+        self.connected_guild_name.is_some()
+    }
+
+    fn start_discord_sync(&mut self, notify: bool) {
+        if self.sync_busy {
+            return;
+        }
+        let guild = self.discord_guild_id.clone();
+        let query = self.discord_user_query.clone();
+        if guild.trim().is_empty() || query.trim().is_empty() {
+            if notify {
+                self.sync_error = Some("Preencha o ID/Link do servidor e seu @usuario.".to_string());
+            }
+            return;
+        }
+        self.sync_busy = true;
+        self.sync_error = None;
+        self.last_auto_sync = Instant::now();
+        if notify {
+            self.show_toast("Buscando dados no MEE6...", 55.0);
+        }
+        let (tx, rx) = mpsc::channel();
+        self.sync_rx = Some(rx);
+        thread::spawn(move || {
+            let res = mee6_api::fetch_mee6_player(&guild, &query);
+            let _ = tx.send(res);
+        });
+    }
+
+    fn enter_studio_mode(&mut self, ctx: &egui::Context) {
+        self.studio_mode = true;
+        self.last_rgn_key = (0, 0, 0, 0, 0, false);
+        let ppp = ctx.pixels_per_point().max(1.0);
+        let (sw_px, sh_px) = get_primary_screen_size();
+        let sw = sw_px as f32 / ppp;
+        let sh = sh_px as f32 / ppp;
+        let size = Vec2::new(STUDIO_W.min((sw - 24.0).max(1.0)), STUDIO_H.min((sh - 68.0).max(1.0)));
+        let pos = Pos2::new(((sw - size.x) * 0.5).max(16.0), ((sh - 44.0 - size.y) * 0.5).max(8.0));
+        self.window_outer_pos = Some(pos);
+        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+    }
+
+    fn exit_studio_mode(&mut self, ctx: &egui::Context) {
+        self.studio_mode = false;
+        self.expanded = false;
+        self.last_rgn_key = (0, 0, 0, 0, 0, false);
+        self.position_dirty = true;
+        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(CANVAS_W, CANVAS_H)));
+    }
+
+    fn show_toast(&mut self, msg: impl Into<String>, nudge: f32) {
+        self.toast_text = Some(msg.into());
+        self.toast_until = Some(Instant::now() + StdDuration::from_secs(3));
+        self.physics.trigger_nudge(nudge);
+    }
+
+    fn mark_config_dirty(&mut self) {
+        self.config_dirty_since = Some(Instant::now());
+    }
+
+    fn flush_config_if_needed(&mut self, force: bool) {
+        let should = match self.config_dirty_since {
+            Some(t) => force || t.elapsed() >= StdDuration::from_millis(600),
+            None => false,
+        };
+        if !should {
+            return;
+        }
+        self.config_dirty_since = None;
+        let mut cfg = IslandConfig::default();
+        cfg.lang = self.lang;
+        cfg.island_theme = self.island_theme;
+        cfg.island_shape = self.island_shape;
+        cfg.island_position = self.island_position;
+        cfg.anim_style = self.anim_style;
+        cfg.spectrum_style = self.spectrum_style;
+        cfg.alert_sound = self.alert_sound;
+        cfg.sound_enabled = self.sound_enabled;
+        cfg.hover_expand = self.hover_expand;
+        cfg.free_position = self.free_position;
+        cfg.run_on_startup = self.run_on_startup;
+        cfg.discord_guild_id = self.discord_guild_id.clone();
+        cfg.discord_user_query = self.discord_user_query.clone();
+        cfg.auto_sync_discord = self.auto_sync_discord;
+        cfg.username = self.username.clone();
+        cfg.current_level = self.current_level;
+        cfg.current_xp = self.current_xp;
+        cfg.target_level = self.target_level;
+        cfg.schedule_mode = self.schedule_mode.to_u8();
+        cfg.deadline_day = self.deadline_day;
+        cfg.deadline_month = self.deadline_month;
+        cfg.deadline_year = self.deadline_year;
+        cfg.deadline_hour = self.deadline_hour;
+        cfg.deadline_minute = self.deadline_minute;
+        cfg.daily_hours = self.daily_hours;
+        cfg.milestones = self.milestones.clone();
+        save_config(&cfg);
+    }
+
+    fn build_plan(&self) -> XPPlan {
+        let mode = match self.schedule_mode {
+            ScheduleMode::Free => DeadlineMode::None,
+            ScheduleMode::TargetDate => {
+                let dt = NaiveDate::from_ymd_opt(
+                    self.deadline_year,
+                    self.deadline_month,
+                    self.deadline_day,
+                )
+                .and_then(|d| d.and_hms_opt(self.deadline_hour, self.deadline_minute, 0));
+                match dt {
+                    Some(t) => DeadlineMode::TargetDate(t),
+                    None => DeadlineMode::None,
+                }
+            }
+            ScheduleMode::DailyHours => DeadlineMode::DailyHours(self.daily_hours),
+        };
+        calculate_xp_plan(
+            &self.username,
+            self.current_level,
+            self.current_xp,
+            self.target_level,
+            mode,
+            None,
+            10,
+            self.lang,
+            &self.milestones,
+        )
+    }
+
+    fn tick_cooldown(&mut self, dt: f32) {
+        if !self.timer_running {
+            return;
+        }
+        self.timer_remaining -= dt;
+        if self.timer_remaining <= 0.0 {
+            self.timer_remaining = COOLDOWN_SECS;
+            self.alert_flash_until = Some(Instant::now() + StdDuration::from_secs(4));
+            if self.sound_enabled {
+                sound::play_alert_sound(self.alert_sound);
+            }
+            self.show_toast("⏰ Cooldown pronto! Mande mensagem (+XP)", 100.0);
+            if self.auto_sync_discord && !self.discord_guild_id.trim().is_empty() {
+                self.start_discord_sync(false);
+            }
+        }
+    }
+
+    fn poll_background(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.sync_rx {
+            if let Ok(result) = rx.try_recv() {
+                self.sync_busy = false;
+                self.sync_rx = None;
+                match result {
+                    Ok(data) => {
+                        let first_connect = self.connected_guild_name.is_none();
+                        self.sync_error = None;
+                        self.connected_guild_name = Some(data.guild_name.clone());
+                        self.connected_rank = Some(data.rank);
+                        self.last_sync_clock = Some(Local::now().format("%H:%M:%S").to_string());
+                        self.username = data.username;
+                        self.current_level = data.level;
+                        self.current_xp = data.current_xp;
+                        if self.target_level <= data.level {
+                            self.target_level = (data.level + 5).min(999);
+                        }
+                        if !data.role_milestones.is_empty() {
+                            self.milestones = data.role_milestones;
+                        }
+                        self.avatar_tex = None;
+                        if let Some(av) = data.avatar {
+                            let cimg = ColorImage::from_rgba_unmultiplied(
+                                [av.width() as usize, av.height() as usize],
+                                av.as_raw(),
+                            );
+                            self.avatar_tex = Some(ctx.load_texture(
+                                "island_avatar",
+                                cimg,
+                                TextureOptions::LINEAR,
+                            ));
+                        }
+                        if first_connect && self.active_tab == 2 {
+                            self.active_tab = 0;
+                        }
+                        self.mark_config_dirty();
+                        self.show_toast(
+                            format!("{} • Nv. {} (#{})", data.guild_name, self.current_level, data.rank),
+                            75.0,
+                        );
+                    }
+                    Err(e) => {
+                        self.sync_error = Some(e.clone());
+                        self.show_toast(e, 50.0);
+                    }
+                }
+            }
+        }
+
+        if self.auto_sync_discord
+            && !self.sync_busy
+            && !self.discord_guild_id.trim().is_empty()
+            && !self.discord_user_query.trim().is_empty()
+            && self.last_auto_sync.elapsed() >= StdDuration::from_secs(60)
+        {
+            self.start_discord_sync(false);
+        }
+
+        if let Some(rx) = &self.update_rx {
+            if let Ok(info) = rx.try_recv() {
+                self.update_rx = None;
+                if let Some(tag) = info {
+                    self.available_update = Some(tag);
+                }
+            }
+        }
+    }
+
+    fn copy_discord_text(&mut self, plan: &XPPlan) {
+        let md = build_discord_markdown(plan, self.lang);
+        if let Ok(mut cb) = Clipboard::new() {
+            if cb.set_text(md).is_ok() {
+                self.show_toast("Previsão copiada para o Discord!", 75.0);
+            }
+        }
+    }
+
+    fn begin_drag(&mut self, response: &egui::Response, rect: Rect) {
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            if let Some(origin) = response.ctx.input(|i| i.pointer.press_origin()) {
+                self.drag_offset = Some(rect.center_top() - origin);
+            }
+        }
+    }
+
+    fn position_window(&mut self, ctx: &egui::Context) {
+        if let Some(offset) = self.drag_offset {
+            if !ctx.input(|i| i.pointer.primary_down()) {
+                self.drag_offset = None;
+                self.mark_config_dirty();
+            } else if let Some((x, y)) = get_cursor_pos_px() {
+                let point = Pos2::new(x as f32, y as f32) / ctx.pixels_per_point() + offset;
+                self.free_position = Some((point.x.round() as i32, point.y.round() as i32));
+                self.position_dirty = true;
+                ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
+        }
+        if !self.position_dirty || self.studio_mode {
+            return;
+        }
+        self.position_dirty = false;
+        let ppp = ctx.pixels_per_point().max(1.0);
+        let (sw_px, sh_px) = get_primary_screen_size();
+        let sw = sw_px as f32 / ppp;
+        let sh = sh_px as f32 / ppp;
+
+        let pos = if let Some((x, y)) = self.free_position {
+            Pos2::new(
+                (x as f32 - CANVAS_W * 0.5).clamp(0.0, (sw - CANVAS_W).max(0.0)),
+                (y as f32 - 8.0).clamp(0.0, (sh - CANVAS_H - 44.0).max(0.0)),
+            )
+        } else { match self.island_position {
+            IslandPosition::TopCenter => Pos2::new((sw - CANVAS_W) * 0.5, 0.0),
+            IslandPosition::TopLeft => Pos2::new(12.0, 0.0),
+            IslandPosition::TopRight => Pos2::new((sw - CANVAS_W - 12.0).max(0.0), 0.0),
+            IslandPosition::BottomCenter => {
+                Pos2::new((sw - CANVAS_W) * 0.5, (sh - CANVAS_H - 44.0).max(0.0))
+            }
+        }};
+        self.window_outer_pos = Some(pos);
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+    }
+
+    fn current_island_rect(&self, cur_w: f32, cur_h: f32) -> Rect {
+        let nudge = self.physics.nudge.value;
+        let w = (cur_w + nudge).clamp(110.0, CANVAS_W - 16.0);
+        let h = (cur_h + nudge * 0.16).clamp(34.0, CANVAS_H - 16.0);
+
+        if let (Some((x, y)), Some(origin)) = (self.free_position, self.window_outer_pos) {
+            let left = (x as f32 - origin.x - w * 0.5).clamp(0.0, CANVAS_W - w);
+            let top = (y as f32 - origin.y).clamp(0.0, CANVAS_H - h);
+            return Rect::from_min_size(Pos2::new(left, top), Vec2::new(w, h));
+        }
+
+        let cx = CANVAS_W * 0.5;
+        let x = match self.island_position {
+            IslandPosition::TopLeft => 8.0,
+            IslandPosition::TopRight => CANVAS_W - 8.0 - w,
+            _ => cx - w * 0.5,
+        };
+
+        let y = match self.island_position {
+            IslandPosition::BottomCenter => CANVAS_H - 10.0 - h,
+            _ => match self.island_shape {
+                IslandShape::Notch => 0.0,
+                _ => 8.0,
+            },
+        };
+
+        Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h))
+    }
+
+    fn island_corner_radius(&self, rect: Rect) -> f32 {
+        let t = self.physics.expand_t.value.clamp(0.0, 1.0);
+        match self.island_shape {
+            IslandShape::Pill => {
+                let r_collapsed = rect.height() * 0.5;
+                let r_expanded = 30.0;
+                r_collapsed + (r_expanded - r_collapsed) * t
+            }
+            IslandShape::Notch => 18.0 + 10.0 * t,
+            IslandShape::Win11 => 12.0 + 4.0 * t,
+        }
+    }
+
+    fn sync_win32_clip_region(&mut self, ctx: &egui::Context, rect: Rect, radius: f32, flat_top: bool) {
+        let ppp = ctx.pixels_per_point().max(1.0);
+        let l = (rect.left() * ppp).floor() as i32;
+        let t = (rect.top() * ppp).floor() as i32;
+        let r = (rect.right() * ppp).ceil() as i32;
+        let b = (rect.bottom() * ppp).ceil() as i32;
+        let rad = (radius * ppp).round() as i32;
+        let key = (l, t, r, b, rad, flat_top);
+        #[cfg(windows)]
+        if key != self.last_rgn_key && apply_window_round_region(self.hwnd, l, t, r, b, rad, flat_top) {
+            self.last_rgn_key = key;
+        }
+    }
+
+    fn target_dimensions(&self) -> (f32, f32) {
+        let has_toast = self
+            .toast_until
+            .map(|t| Instant::now() < t)
+            .unwrap_or(false);
+        if self.expanded {
+            match self.active_tab {
+                0 => (504.0, 214.0), // Live XP & Meta rápida
+                1 => (504.0, 302.0), // Previsões & Cronograma
+                2 => (504.0, if self.sync_error.is_some() { 294.0 } else { 266.0 }), // Conectar Servidor MEE6
+                _ => (504.0, 314.0), // Aparência & Sistema
+            }
+        } else if has_toast {
+            (324.0, 40.0)
+        } else {
+            (284.0, 38.0)
+        }
+    }
+
+    fn update_hover(&mut self, ctx: &egui::Context, island_rect: Rect) {
+        let ppp = ctx.pixels_per_point().max(1.0);
+        let origin = ctx
+            .input(|i| i.viewport().outer_rect.map(|r| r.min))
+            .or(self.window_outer_pos)
+            .unwrap_or(Pos2::ZERO);
+
+        let cursor_local = get_cursor_pos_px().map(|(cx, cy)| {
+            Pos2::new(cx as f32 / ppp - origin.x, cy as f32 / ppp - origin.y)
+        });
+
+        let margin = if self.expanded { 14.0 } else { 6.0 };
+        let hit_rect = island_rect.expand(margin);
+        let hovered = cursor_local.map(|p| hit_rect.contains(p)).unwrap_or(false);
+        let has_focus = ctx.memory(|m| m.focused().is_some());
+
+        let now = Instant::now();
+        if hovered {
+            self.leave_since = None;
+            if self.hover_expand && !self.expanded {
+                let since = *self.hover_since.get_or_insert(now);
+                if since.elapsed() >= StdDuration::from_millis(90) {
+                    self.expanded = true;
+                }
+            }
+        } else {
+            self.hover_since = None;
+            if self.expanded && !has_focus {
+                let since = *self.leave_since.get_or_insert(now);
+                if since.elapsed() >= StdDuration::from_millis(360) {
+                    self.expanded = false;
+                }
+            } else {
+                self.leave_since = None;
+            }
+        }
+    }
+
+    fn paint_island_chrome(
+        &self,
+        ui: &mut Ui,
+        rect: Rect,
+        pal: IslandPalette,
+        plan: &XPPlan,
+        alert_active: bool,
+    ) -> Option<usize> {
+        let painter = ui.painter();
+        let t = self.physics.expand_t.value.clamp(0.0, 1.0);
+        let rad = self.island_corner_radius(rect);
+        let is_regression = plan.mode == PlanMode::Regression;
+
+        let rounding = match self.island_shape {
+            IslandShape::Notch if self.island_position != IslandPosition::BottomCenter => Rounding {
+                nw: 0.0,
+                ne: 0.0,
+                sw: rad,
+                se: rad,
+            },
+            _ => Rounding::same(rad),
+        };
+
+        painter.rect_filled(rect, rounding, pal.bg);
+
+        let accent = if alert_active {
+            pal.green
+        } else if is_regression {
+            pal.red
+        } else {
+            pal.accent
+        };
+
+        let border_col = if alert_active {
+            Color32::from_rgba_unmultiplied(pal.green.r(), pal.green.g(), pal.green.b(), 200)
+        } else {
+            pal.border
+        };
+        painter.rect_stroke(rect.shrink(0.5), rounding, Stroke::new(1.0_f32, border_col));
+
+        let mut clicked_tab = None;
+        if t > 0.55 {
+            let dot_x = rect.right() - 10.0;
+            let mid_y = rect.center().y;
+            let spacing = 12.0;
+            let start_y = mid_y - ((NUM_TABS - 1) as f32 * spacing) * 0.5;
+            for i in 0..NUM_TABS {
+                let y = start_y + i as f32 * spacing;
+                let active = i == self.active_tab;
+                let dot_rect = Rect::from_center_size(Pos2::new(dot_x, y), Vec2::splat(11.0));
+                if ui.interact(dot_rect, ui.id().with(("page_dot", i)), Sense::click()).clicked() {
+                    clicked_tab = Some(i);
+                }
+                let r = if active { 2.9 } else { 1.9 };
+                let col = if active {
+                    Color32::from_rgba_unmultiplied(pal.fg.r(), pal.fg.g(), pal.fg.b(), (235.0 * t) as u8)
+                } else {
+                    Color32::from_rgba_unmultiplied(pal.sec.r(), pal.sec.g(), pal.sec.b(), (120.0 * t) as u8)
+                };
+                painter.circle_filled(Pos2::new(dot_x, y), r, col);
+            }
+        }
+        clicked_tab
+    }
+
+    fn paint_spectrum(&self, painter: &egui::Painter, rect: Rect, color: Color32, active: bool) {
+        let elapsed = self.start_time.elapsed().as_secs_f32();
+        match self.spectrum_style {
+            SpectrumStyle::Bars => {
+                let bars = 5usize;
+                let bar_w = 2.6;
+                let gap = 2.4;
+                let total_w = bars as f32 * bar_w + (bars - 1) as f32 * gap;
+                let x0 = rect.center().x - total_w * 0.5;
+                let cy = rect.center().y;
+                for i in 0..bars {
+                    let phase = elapsed * if active { 4.6 } else { 1.4 } + i as f32 * 0.95;
+                    let amp = if active {
+                        0.32 + 0.68 * ((phase.sin() * 0.5 + 0.5) * (phase * 0.63 + 1.1).cos().abs())
+                    } else {
+                        0.22 + 0.16 * (phase.sin() * 0.5 + 0.5)
+                    };
+                    let bh = (rect.height() * amp).max(3.5);
+                    let brect = Rect::from_min_size(
+                        Pos2::new(x0 + i as f32 * (bar_w + gap), cy - bh * 0.5),
+                        Vec2::new(bar_w, bh),
+                    );
+                    painter.rect_filled(brect, Rounding::same(bar_w * 0.5), color);
+                }
+            }
+            SpectrumStyle::PulseOrb => {
+                let c = rect.center();
+                let pulse = (elapsed * if active { 3.6 } else { 1.4 }).sin() * 0.5 + 0.5;
+                let r_outer = rect.height() * (0.34 + 0.14 * pulse);
+                painter.circle_filled(
+                    c,
+                    r_outer,
+                    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 55),
+                );
+                painter.circle_filled(c, rect.height() * 0.24, color);
+            }
+            SpectrumStyle::Plasma => {
+                let steps = 12;
+                let cy = rect.center().y;
+                let mut pts = Vec::with_capacity(steps);
+                for i in 0..steps {
+                    let u = i as f32 / (steps - 1) as f32;
+                    let x = rect.left() + u * rect.width();
+                    let amp = if active { rect.height() * 0.34 } else { rect.height() * 0.12 };
+                    let y = cy + (u * 8.5 + elapsed * if active { 5.2 } else { 2.0 }).sin() * amp;
+                    pts.push(Pos2::new(x, y));
+                }
+                painter.add(egui::Shape::line(pts, Stroke::new(2.0_f32, color)));
+            }
+        }
+    }
+
+    fn paint_avatar(
+        &self,
+        painter: &egui::Painter,
+        center: Pos2,
+        radius: f32,
+        pal: IslandPalette,
+        accent: Color32,
+    ) {
+        let rect = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
+        if let Some(tex) = &self.avatar_tex {
+            painter.image(
+                tex.id(),
+                rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+            painter.circle_stroke(
+                center,
+                radius,
+                Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 55)),
+            );
+        } else {
+            painter.circle_filled(
+                center,
+                radius,
+                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 42),
+            );
+            painter.circle_stroke(center, radius, Stroke::new(1.3_f32, accent));
+            let initial = self
+                .username
+                .chars()
+                .next()
+                .unwrap_or('M')
+                .to_ascii_uppercase()
+                .to_string();
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                initial,
+                FontId::proportional(radius * 0.95),
+                pal.fg,
+            );
+        }
+    }
+
+    /// Pílula colapsada: Avatar Discord + Nv. X | XP atual no nível (ou timer) + Espectro + Status online
+    fn ui_collapsed_pill(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        pal: IslandPalette,
+        plan: &XPPlan,
+        alert_active: bool,
+    ) {
+        let painter = ui.painter();
+        let accent = if alert_active {
+            pal.green
+        } else if plan.mode == PlanMode::Regression {
+            pal.red
+        } else {
+            pal.accent
+        };
+
+        let toast_active = self
+            .toast_until
+            .map(|t| Instant::now() < t)
+            .unwrap_or(false);
+
+        let pill = ui.interact(rect, ui.id().with("pill_click"), Sense::click_and_drag())
+            .on_hover_cursor(egui::CursorIcon::Grab);
+        self.begin_drag(&pill, rect);
+        if pill.clicked() {
+            self.expanded = true;
+            self.physics.trigger_nudge(45.0);
+        }
+
+        if toast_active {
+            if let Some(msg) = &self.toast_text {
+                painter.circle_filled(Pos2::new(rect.left() + 18.0, rect.center().y), 4.2, accent);
+                painter.text(
+                    Pos2::new(rect.left() + 30.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    msg,
+                    FontId::proportional(11.8),
+                    pal.fg,
+                );
+                return;
+            }
+        }
+
+        let av_c = Pos2::new(rect.left() + 19.0, rect.center().y);
+        self.paint_avatar(painter, av_c, 11.5, pal, accent);
+
+        painter.text(
+            Pos2::new(rect.left() + 36.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            format!("Nv. {}", plan.current_level),
+            FontId::proportional(12.2),
+            pal.fg,
+        );
+
+        let div_x = rect.left() + 88.0;
+        painter.line_segment(
+            [
+                Pos2::new(div_x, rect.center().y - 8.0),
+                Pos2::new(div_x, rect.center().y + 8.0),
+            ],
+            Stroke::new(1.0_f32, pal.border),
+        );
+
+        let mid_text = if self.timer_running {
+            let secs = self.timer_remaining.ceil().max(0.0) as u32;
+            format!("{:02}:{:02}", secs / 60, secs % 60)
+        } else if self.is_connected() {
+            let lvl_max = xp_for_level(self.current_level);
+            format!(
+                "{} / {}",
+                compact_xp(self.current_xp),
+                compact_xp(lvl_max)
+            )
+        } else {
+            "Conectar MEE6".to_string()
+        };
+
+        painter.text(
+            Pos2::new(div_x + 10.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            mid_text,
+            FontId::monospace(11.8),
+            if alert_active { pal.green } else { pal.sec },
+        );
+
+        let spec_rect = Rect::from_min_size(
+            Pos2::new(rect.right() - 50.0, rect.center().y - 9.0),
+            Vec2::new(24.0, 18.0),
+        );
+        self.paint_spectrum(painter, spec_rect, accent, self.timer_running || self.sync_busy || alert_active);
+
+        let dot_col = if self.is_connected() || alert_active {
+            pal.green
+        } else {
+            pal.orange
+        };
+        painter.circle_filled(Pos2::new(rect.right() - 15.0, rect.center().y), 3.6, dot_col);
+    }
+
+    fn ui_expanded_island(
+        &mut self,
+        ctx: &egui::Context,
+        ui: &mut Ui,
+        rect: Rect,
+        pal: IslandPalette,
+        plan: &XPPlan,
+        alert_active: bool,
+    ) {
+        let inner = rect.shrink2(Vec2::new(16.0, 12.0));
+        let content_rect = Rect::from_min_max(inner.min, Pos2::new(inner.max.x - 12.0, inner.max.y));
+
+        let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(content_rect));
+        child_ui.set_clip_rect(content_rect);
+
+        let fade = ((self.physics.expand_t.value - 0.35) / 0.55).clamp(0.0, 1.0);
+        child_ui.set_opacity(fade);
+
+        // Header limpo: 4 abas focadas + Pin + Ampliar + Recolher + Fechar
+        child_ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let tabs = ["Ao vivo", "Previsões", "Servidor", "Ajustes"];
+            for (idx, label) in tabs.iter().enumerate() {
+                let active = self.active_tab == idx;
+                let weight = ctx.animate_bool_with_time(ui.id().with(("tab", idx)), active, 0.16);
+                let fill = pal.accent.linear_multiply(0.19 * weight);
+                let stroke = Stroke::NONE;
+                let btn = egui::Button::new(
+                    RichText::new(*label)
+                        .size(11.0)
+                        .strong()
+                        .color(if active { pal.fg } else { pal.sec }),
+                )
+                .fill(fill)
+                .stroke(stroke)
+                .rounding(Rounding::same(10.0))
+                .min_size(Vec2::new(0.0, 22.0));
+                if ui.add(btn).clicked() {
+                    self.active_tab = idx;
+                }
+            }
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let close_btn = egui::Button::new(RichText::new("×").size(10.5).color(pal.sec))
+                    .fill(pal.card)
+                    .rounding(Rounding::same(9.0))
+                    .min_size(Vec2::new(20.0, 20.0));
+                if ui.add(close_btn).on_hover_text("Fechar").clicked() {
+                    self.flush_config_if_needed(true);
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+
+                let min_btn = egui::Button::new(RichText::new("—").size(10.5).color(pal.sec))
+                    .fill(pal.card)
+                    .rounding(Rounding::same(9.0))
+                    .min_size(Vec2::new(20.0, 20.0));
+                if ui.add(min_btn).on_hover_text("Recolher").clicked() {
+                    self.expanded = false;
+                    self.mark_config_dirty();
+                }
+
+                let expand_big = egui::Button::new(RichText::new("↗").size(11.5).strong().color(pal.accent))
+                    .fill(Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 30))
+                    .rounding(Rounding::same(9.0))
+                    .min_size(Vec2::new(22.0, 20.0));
+                if ui
+                    .add(expand_big)
+                    .on_hover_text("Abrir interface maior")
+                    .clicked()
+                {
+                    self.enter_studio_mode(ctx);
+                }
+
+                let grip = ui.available_rect_before_wrap();
+                let drag = ui.interact(grip, ui.id().with("move_island"), Sense::drag())
+                    .on_hover_cursor(egui::CursorIcon::Grab)
+                    .on_hover_text("Arraste para mover a ilha");
+                let c = grip.center();
+                ui.painter().rect_filled(Rect::from_center_size(c, Vec2::new(30.0, 3.0)), 1.5,
+                    pal.sec.linear_multiply(if drag.hovered() { 0.95 } else { 0.4 }));
+                self.begin_drag(&drag, rect);
+            });
+        });
+
+        child_ui.add_space(7.0);
+        child_ui.separator();
+        child_ui.add_space(6.0);
+        let distance = (self.physics.tab_pos.value - self.active_tab as f32).abs().min(1.0);
+        child_ui.set_opacity(fade * (1.0 - 0.75 * distance));
+
+        match self.active_tab {
+            0 => self.tab_live_xp(&mut child_ui, pal, plan, alert_active),
+            1 => self.tab_forecasts(&mut child_ui, pal, plan),
+            2 => self.tab_connect_server(&mut child_ui, pal, plan),
+            _ => self.tab_settings(&mut child_ui, pal),
+        }
+    }
+
+    /// Dashboard 0 — XP Ao Vivo do Servidor + Seletor de Nível Alvo + Barra de Progresso + Previsão Rápida
+    fn tab_live_xp(
+        &mut self,
+        ui: &mut Ui,
+        pal: IslandPalette,
+        plan: &XPPlan,
+        alert_active: bool,
+    ) {
+        let is_regression = plan.mode == PlanMode::Regression;
+        let accent = if alert_active {
+            pal.green
+        } else if is_regression {
+            pal.red
+        } else {
+            pal.accent
+        };
+
+        // Topo: Avatar Discord + Nome + Badge Servidor/Rank + Botão Sync
+        ui.horizontal(|ui| {
+            let (av_rect, _) = ui.allocate_exact_size(Vec2::splat(52.0), Sense::hover());
+            self.paint_avatar(ui.painter(), av_rect.center(), 25.0, pal, accent);
+
+            ui.add_space(6.0);
+            let profile_width = (ui.available_width() - 62.0).max(120.0);
+            ui.vertical(|ui| {
+                ui.set_width(profile_width);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.horizontal(|ui| {
+                    ui.scope(|ui| {
+                        ui.set_max_width(profile_width * 0.5);
+                        ui.add(egui::Label::new(RichText::new(&plan.username).size(15.5).strong().color(pal.fg)).truncate())
+                            .on_hover_text(&plan.username);
+                    });
+                    if let (Some(g), Some(r)) = (&self.connected_guild_name, self.connected_rank) {
+                        egui::Frame::none()
+                            .fill(Color32::from_rgba_unmultiplied(pal.green.r(), pal.green.g(), pal.green.b(), 28))
+                            .rounding(Rounding::same(8.0))
+                            .inner_margin(egui::Margin::symmetric(6.0, 1.5))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(format!("#{r}  ·  {g}"))
+                                        .size(10.0)
+                                        .strong()
+                                        .color(pal.green),
+                                );
+                            });
+                    } else {
+                        let conn_pill = egui::Button::new(
+                            RichText::new("Conectar servidor")
+                                .size(10.0)
+                                .strong()
+                                .color(pal.orange),
+                        )
+                        .fill(Color32::from_rgba_unmultiplied(pal.orange.r(), pal.orange.g(), pal.orange.b(), 28))
+                        .rounding(Rounding::same(8.0));
+                        if ui.add(conn_pill).clicked() {
+                            self.active_tab = 2;
+                        }
+                    }
+                });
+
+                // Linha interativa: Nível Atual → Nível Alvo ajustável em 1 clique!
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("Nível {}   ·   Meta", plan.current_level))
+                            .size(11.5)
+                            .color(pal.sec),
+                    );
+                    if ui.small_button("−").clicked() && self.target_level > 1 {
+                        self.target_level -= 1;
+                        self.mark_config_dirty();
+                    }
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut self.target_level)
+                                .prefix("Nv. ")
+                                .range(0..=999),
+                        )
+                        .changed()
+                    {
+                        self.mark_config_dirty();
+                    }
+                    if ui.small_button("+").clicked() && self.target_level < 999 {
+                        self.target_level += 1;
+                        self.mark_config_dirty();
+                    }
+                });
+
+                let lvl_max = xp_for_level(self.current_level);
+                ui.label(
+                    RichText::new(format!(
+                        "No nível: {} / {} XP  •  Faltam {} XP p/ meta",
+                        format_xp_number(self.current_xp),
+                        format_xp_number(lvl_max),
+                        format_xp_number(plan.abs_xp_difference)
+                    ))
+                    .size(10.5)
+                    .color(pal.sec),
+                );
+            });
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.vertical_centered(|ui| {
+                    let (area, button) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                    let center = area.center();
+                    let hover = ui.ctx().animate_bool_with_time(button.id, button.hovered(), 0.14);
+                    let painter = ui.painter();
+                    painter.circle_filled(center, 14.0, pal.card_alt);
+                    painter.circle_filled(center, 14.0, pal.accent.linear_multiply(0.22 * hover));
+                    let angle = if self.sync_busy { ui.input(|i| i.time as f32) * 5.0 } else { hover * 0.4 };
+                    let end = angle - 0.4;
+                    let color = if self.sync_busy || button.hovered() { pal.accent } else { pal.fg };
+                    let stroke = Stroke::new(1.6, color);
+                    let points = (0..=32).map(|i| center + Vec2::angled(end - 5.0 + i as f32 * 5.0 / 32.0) * 6.0).collect();
+                    painter.add(egui::Shape::line(points, stroke));
+                    let tip = center + Vec2::angled(end) * 6.0;
+                    painter.add(egui::Shape::line(vec![tip - Vec2::angled(angle + 0.15) * 3.8, tip, tip + Vec2::angled(angle - 1.1) * 3.8], stroke));
+                    if button.on_hover_text("Atualizar XP do MEE6 agora").clicked() {
+                        self.start_discord_sync(true);
+                    }
+                    if let Some(ts) = &self.last_sync_clock {
+                        ui.label(RichText::new(ts).size(9.0).color(pal.sec));
+                    }
+                });
+            });
+        });
+
+        ui.add_space(8.0);
+
+        // Barra de progresso estilo Apple Scrubber
+        let prog = ui.ctx().animate_value_with_time(
+            ui.id().with("xp_progress"), (plan.progress_ratio as f32).clamp(0.0, 1.0), 0.32,
+        );
+        let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 16.0), Sense::hover());
+        let cy = bar_rect.center().y;
+        let track = Rect::from_min_max(
+            Pos2::new(bar_rect.left(), cy - 3.0),
+            Pos2::new(bar_rect.right(), cy + 3.0),
+        );
+        ui.painter().rect_filled(track, Rounding::same(3.0), pal.card_alt);
+        let fill_w = track.width() * prog;
+        let fill_r = Rect::from_min_size(track.min, Vec2::new(fill_w, 6.0));
+        ui.painter().rect_filled(fill_r, Rounding::same(3.0), accent);
+
+
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!(
+                    "{} / {} XP ({:.1}%)",
+                    format_xp_number(plan.current_total_xp),
+                    format_xp_number(plan.target_total_xp),
+                    plan.progress_percent
+                ))
+                .size(10.5)
+                .color(pal.sec),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(ms) = &plan.next_milestone {
+                    ui.label(
+                        RichText::new(format!("★ Cargo: {} (Nv. {})", ms.name, ms.level))
+                            .size(10.5)
+                            .color(pal.orange),
+                    );
+                }
+            });
+        });
+
+        ui.add_space(6.0);
+
+        // Rodapé funcional: Previsão rápida + Timer 1m opcional + Copiar Discord
+        ui.horizontal(|ui| {
+            egui::Frame::none()
+                .fill(pal.card_alt)
+                .rounding(Rounding::same(11.0))
+                .inner_margin(egui::Margin::symmetric(9.0, 5.0))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "{}  ·  {} msgs a 20 XP",
+                            plan.medium.total_time_str, plan.medium.total_messages
+                        ))
+                        .size(11.5)
+                        .strong()
+                        .color(pal.fg),
+                    );
+                });
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let copy_b = egui::Button::new(RichText::new("Copiar").size(12.5).color(pal.fg))
+                    .fill(pal.card_alt)
+                    .rounding(Rounding::same(11.0))
+                    .min_size(Vec2::new(30.0, 28.0));
+                if ui.add(copy_b).on_hover_text("Copiar previsão para o Discord").clicked() {
+                    self.copy_discord_text(plan);
+                }
+
+                let t_lbl = if self.timer_running {
+                    let s = self.timer_remaining.ceil().max(0.0) as u32;
+                    format!("⏸ {:02}:{:02}", s / 60, s % 60)
+                } else {
+                    "▶ 1m".to_string()
+                };
+                let t_btn = egui::Button::new(
+                    RichText::new(t_lbl)
+                        .size(11.0)
+                        .strong()
+                        .color(if self.timer_running { Color32::WHITE } else { pal.fg }),
+                )
+                .fill(if self.timer_running { accent } else { pal.card_alt })
+                .rounding(Rounding::same(11.0))
+                .min_size(Vec2::new(66.0, 28.0));
+                if ui.add(t_btn).on_hover_text("Lembrete de cooldown 60s").clicked() {
+                    self.timer_running = !self.timer_running;
+                    self.physics.trigger_nudge(50.0);
+                }
+            });
+        });
+    }
+
+    /// Dashboard 1 — Previsões detalhadas (25 / 20 / 15 XP/msg) + Cronograma + Cargos do Servidor
+    fn tab_forecasts(&mut self, ui: &mut Ui, pal: IslandPalette, plan: &XPPlan) {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("Previsão para o Nível {}", plan.target_level))
+                    .size(13.0)
+                    .strong()
+                    .color(pal.fg),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut self.target_level)
+                            .prefix("Meta: Nv. ")
+                            .range(0..=999),
+                    )
+                    .changed()
+                {
+                    self.mark_config_dirty();
+                }
+            });
+        });
+
+        ui.add_space(5.0);
+
+        let tiles = [
+            ("RÁPIDO • 25 XP", &plan.optimistic, pal.green, 1.0_f32),
+            ("MÉDIO • 20 XP", &plan.medium, pal.accent, 0.78_f32),
+            ("LENTO • 15 XP", &plan.conservative, pal.orange, 0.56_f32),
+        ];
+
+        ui.columns(3, |cols| {
+            for (idx, (title, sc, col, bar_ratio)) in tiles.iter().enumerate() {
+                egui::Frame::none()
+                    .fill(if self.studio_mode { pal.bg } else { pal.card })
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .rounding(Rounding::same(12.0))
+                    .inner_margin(egui::Margin::same(9.0))
+                    .show(&mut cols[idx], |ui| {
+                        ui.label(RichText::new(*title).size(9.5).strong().color(*col));
+                        ui.add_space(2.0);
+                        let main_val = if let Some(dstr) = &sc.daily_time_str {
+                            dstr.clone()
+                        } else {
+                            sc.total_time_str.clone()
+                        };
+                        ui.label(RichText::new(main_val).size(14.5).strong().color(pal.fg));
+                        ui.label(
+                            RichText::new(format!("{} msgs", sc.total_messages))
+                                .size(10.5)
+                                .color(pal.sec),
+                        );
+                        ui.add_space(4.0);
+                        let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), Sense::hover());
+                        ui.painter().rect_filled(r, Rounding::same(2.0), pal.card_alt);
+                        let fill = Rect::from_min_size(r.min, Vec2::new(r.width() * bar_ratio, 4.0));
+                        ui.painter().rect_filled(fill, Rounding::same(2.0), *col);
+                    });
+            }
+        });
+
+        ui.add_space(8.0);
+
+        egui::Frame::none()
+            .fill(if self.studio_mode { pal.bg } else { pal.card })
+            .stroke(Stroke::new(1.0_f32, pal.border))
+            .rounding(Rounding::same(12.0))
+            .inner_margin(egui::Margin::same(10.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Modo:").size(11.5).strong().color(pal.fg));
+                    for (m, lbl) in [
+                        (ScheduleMode::Free, "Tempo Total"),
+                        (ScheduleMode::DailyHours, "Horas/Dia"),
+                        (ScheduleMode::TargetDate, "Data Limite"),
+                    ] {
+                        let active = self.schedule_mode == m;
+                        let btn = egui::Button::new(
+                            RichText::new(lbl)
+                                .size(10.8)
+                                .color(if active { Color32::WHITE } else { pal.sec }),
+                        )
+                        .fill(if active { pal.accent } else { pal.card_alt })
+                        .rounding(Rounding::same(8.0));
+                        if ui.add(btn).clicked() {
+                            self.schedule_mode = m;
+                            self.mark_config_dirty();
+                        }
+                    }
+                });
+
+                ui.add_space(5.0);
+                match self.schedule_mode {
+                    ScheduleMode::Free => {
+                        ui.label(
+                            RichText::new(format!(
+                                "Tempo total estimado: {} ({} mensagens válidas)",
+                                plan.medium.total_time_str, plan.medium.total_messages
+                            ))
+                            .size(11.2)
+                            .color(pal.sec),
+                        );
+                    }
+                    ScheduleMode::DailyHours => {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Converso por dia:").size(11.0).color(pal.sec));
+                            if ui
+                                .add(egui::Slider::new(&mut self.daily_hours, 0.25..=16.0).step_by(0.25).suffix("h"))
+                                .changed()
+                            {
+                                self.mark_config_dirty();
+                            }
+                        });
+                        ui.label(
+                            RichText::new(format!("🎯 {}", plan.subtitle_text))
+                                .size(11.5)
+                                .strong()
+                                .color(pal.green),
+                        );
+                    }
+                    ScheduleMode::TargetDate => {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Chegar até:").size(11.0).color(pal.sec));
+                            if ui.add(egui::DragValue::new(&mut self.deadline_day).range(1..=31)).changed() { self.mark_config_dirty(); }
+                            ui.label("/");
+                            if ui.add(egui::DragValue::new(&mut self.deadline_month).range(1..=12)).changed() { self.mark_config_dirty(); }
+                            ui.label("/");
+                            if ui.add(egui::DragValue::new(&mut self.deadline_year).range(2024..=2035)).changed() { self.mark_config_dirty(); }
+                            ui.add_space(6.0);
+                            if ui.add(egui::DragValue::new(&mut self.deadline_hour).range(0..=23)).changed() { self.mark_config_dirty(); }
+                            ui.label(":");
+                            if ui.add(egui::DragValue::new(&mut self.deadline_minute).range(0..=59)).changed() { self.mark_config_dirty(); }
+                        });
+                    }
+                }
+            });
+
+        if let Some(ms) = &plan.next_milestone {
+            ui.add_space(6.0);
+            let mins = (ms.xp_remaining as f64) / 20.0;
+            ui.label(
+                RichText::new(format!(
+                    "★ Próximo cargo do servidor: {} (Nv. {}) — faltam {} XP ({})",
+                    ms.name,
+                    ms.level,
+                    format_xp_number(ms.xp_remaining),
+                    format_minutes(mins, false)
+                ))
+                .size(10.8)
+                .color(pal.orange),
+            );
+        }
+    }
+
+    /// Dashboard 2 — Conexão Guiada e Super Fácil com o Servidor MEE6
+    fn tab_connect_server(&mut self, ui: &mut Ui, pal: IslandPalette, plan: &XPPlan) {
+        if self.studio_mode {
+            ui.visuals_mut().extreme_bg_color = pal.bg;
+        }
+        ui.spacing_mut().item_spacing.y = 5.0;
+        let connected = self.is_connected();
+        let (status, color) = if self.sync_busy {
+            ("Sincronizando...", pal.accent)
+        } else if self.sync_error.is_some() {
+            ("Falha na conexão", pal.red)
+        } else if connected {
+            ("Conectado", pal.green)
+        } else {
+            ("Conectar ao MEE6", pal.fg)
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(status).size(13.0).strong().color(color));
+            if let (Some(g), Some(rank)) = (&self.connected_guild_name, self.connected_rank) {
+                ui.add(egui::Label::new(RichText::new(format!("{g}  ·  #{rank}")).size(12.0).color(pal.fg)).truncate());
+            }
+        });
+        if let Some(error) = &self.sync_error {
+            ui.label(RichText::new(error).size(11.0).color(pal.red));
+        }
+        if connected && self.sync_error.is_none() {
+            ui.label(RichText::new("Para trocar de conta, informe o @usuário ou ID do Discord e sincronize.").size(11.0).color(pal.sec));
+        } else if !connected {
+            ui.label(RichText::new("Cole o link do ranking ou o ID do servidor e informe seu @usuário.").size(11.0).color(pal.sec));
+        }
+        ui.add_space(2.0);
+        let mut enter = false;
+        let mut edited = false;
+        for (title, hint, field) in [
+            ("Servidor", "Link do ranking MEE6 ou ID do servidor", &mut self.discord_guild_id),
+            ("Discord", "@usuário ou ID do Discord", &mut self.discord_user_query),
+        ] {
+            ui.horizontal(|ui| {
+                let label = ui.add_sized([68.0, 29.0], egui::Label::new(RichText::new(title).size(12.0).color(pal.fg)));
+                let width = (ui.available_width() - 68.0).max(60.0);
+                let input = ui.add_sized([width, 29.0], egui::TextEdit::singleline(field)
+                    .font(egui::FontId::proportional(12.0))
+                    .margin(egui::Margin::symmetric(9.0, 6.0))
+                    .vertical_align(egui::Align::Center).hint_text(hint)).labelled_by(label.id);
+                edited |= input.changed();
+                enter |= input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.add_sized([56.0, 28.0], egui::Button::new(RichText::new("Colar").size(11.5)).fill(pal.card_alt)).clicked() {
+                    if let Ok(text) = Clipboard::new().and_then(|mut cb| cb.get_text()) {
+                        if !text.trim().is_empty() {
+                            *field = text.trim().to_owned();
+                            edited = true;
+                        }
+                    }
+                }
+            });
+        }
+        if edited {
+            self.sync_error = None;
+            self.mark_config_dirty();
+        }
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            if ui.checkbox(&mut self.auto_sync_discord, RichText::new("Atualizar a cada minuto").size(12.0)).changed() {
+                self.mark_config_dirty();
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let caption = if self.sync_busy { "Buscando..." } else if connected { "Sincronizar" } else { "Conectar" };
+                let button = egui::Button::new(RichText::new(caption).size(12.0).strong().color(if pal.is_light { Color32::WHITE } else { pal.bg }))
+                    .fill(pal.accent).rounding(9.0).min_size(Vec2::new(124.0, 29.0));
+                if ui.add_enabled(!self.sync_busy, button).clicked() || enter {
+                    self.mark_config_dirty();
+                    self.start_discord_sync(true);
+                }
+            });
+        });
+        ui.separator();
+        if let Some(ts) = self.last_sync_clock.clone() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Última atualização às {ts}")).size(11.0).color(pal.sec));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(RichText::new("Copiar resumo").size(11.5)).clicked() {
+                        self.copy_discord_text(plan);
+                    }
+                });
+            });
+        } else {
+            ui.label(RichText::new("Use o ranking público do MEE6. A busca inclui os primeiros 10.000 jogadores.").size(11.0).color(pal.sec));
+        }
+    }
+
+    fn tab_settings(&mut self, ui: &mut Ui, pal: IslandPalette) {
+        ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
+        ui.horizontal(|ui| {
+            ui.add_sized([84.0, 26.0], egui::Label::new(RichText::new("Tema").size(12.0)));
+            for theme in IslandTheme::ALL {
+                let colors = theme.palette();
+                let (rect, response) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+                let c = rect.center();
+                ui.painter().circle_filled(c, 10.0, colors.bg);
+                ui.painter().circle_filled(c, 5.5, colors.accent);
+                let selected = self.island_theme == theme;
+                ui.painter().circle_stroke(c, 11.0, Stroke::new(if selected { 2.0 } else { 1.0 },
+                    if selected { pal.accent } else if response.hovered() || response.has_focus() { pal.fg } else { pal.border }));
+                if response.on_hover_text(theme.label()).clicked() {
+                    self.island_theme = theme;
+                    self.mark_config_dirty();
+                }
+            }
+            ui.label(RichText::new(self.island_theme.label()).size(11.5).color(pal.sec));
+        });
+        let mut changed = choices(ui, pal, "Formato", &mut self.island_shape, IslandShape::ALL, ["Cápsula", "Recorte", "Windows"]);
+        changed |= choices(ui, pal, "Animação", &mut self.anim_style, AnimStyle::ALL, ["Padrão", "Suave", "Elástica", "Rápida"]);
+        changed |= choices(ui, pal, "Visualizador", &mut self.spectrum_style, SpectrumStyle::ALL, ["Barras", "Pulso", "Plasma"]);
+        let mut position = self.free_position.is_none().then_some(self.island_position);
+        if choices(ui, pal, "Posição", &mut position, IslandPosition::ALL.map(Some), ["Topo", "Esquerda", "Direita", "Embaixo"]) {
+            if let Some(pos) = position {
+                self.free_position = None;
+                self.island_position = pos;
+                self.position_dirty = true;
+                changed = true;
+            }
+        }
+        let hint = if self.free_position.is_some() {
+            "Posição livre ativa. Arraste a ilha ou escolha uma posição acima."
+        } else {
+            "Para mover livremente, arraste a cápsula ou a barra superior."
+        };
+        ui.label(RichText::new(hint).size(11.0).color(pal.sec));
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.add_sized([84.0, 24.0], egui::Label::new(RichText::new("Alerta").size(12.0)));
+            ui.visuals_mut().window_fill = pal.card;
+            egui::ComboBox::from_id_salt("island_sound_cb")
+                .width(145.0).selected_text(RichText::new(self.alert_sound.label(self.lang)).size(11.5))
+                .show_ui(ui, |ui| {
+                    for sound in AlertSound::ALL {
+                        if ui.selectable_value(&mut self.alert_sound, sound, sound.label(self.lang)).changed() {
+                            changed = true;
+                            sound::play_alert_sound(sound);
+                        }
+                    }
+                });
+            if ui.button(RichText::new("Ouvir").size(11.0)).clicked() {
+                sound::play_alert_sound(self.alert_sound);
+            }
+            ui.separator();
+            for lang in Lang::ALL {
+                changed |= ui.selectable_value(&mut self.lang, lang, RichText::new(lang.code()).size(11.0)).on_hover_text("Idioma").changed();
+            }
+        });
+        ui.horizontal(|ui| {
+            changed |= ui.checkbox(&mut self.hover_expand, RichText::new("Expandir ao passar o mouse").size(11.5)).changed();
+            ui.add_space(8.0);
+            if ui.checkbox(&mut self.run_on_startup, RichText::new("Iniciar com o Windows").size(11.5)).changed() {
+                startup::set_run_on_startup(self.run_on_startup);
+                changed = true;
+            }
+        });
+        if changed { self.mark_config_dirty(); }
+        if let Some(tag) = &self.available_update {
+            ui.add_space(3.0);
+            ui.hyperlink_to(
+                RichText::new(format!("⬆ Nova versão {tag} disponível no GitHub"))
+                    .size(10.8)
+                    .color(pal.green),
+                update_check::RELEASES_URL,
+            );
+        }
+    }
+
+    /// Modo Interface Maior — tudo visível lado a lado, sempre no topo, 1 clique p/ voltar à Ilha
+    fn ui_studio_mode(
+        &mut self,
+        ctx: &egui::Context,
+        ui: &mut Ui,
+        pal: IslandPalette,
+        plan: &XPPlan,
+        alert_active: bool,
+    ) {
+        let full = ui.max_rect();
+        let rad = 20.0;
+        self.sync_win32_clip_region(ctx, full, rad, false);
+
+        ui.painter().rect_filled(full, Rounding::same(rad), pal.bg);
+        ui.painter().rect_stroke(full.shrink(0.5), Rounding::same(rad), Stroke::new(1.0_f32, pal.border));
+
+        let inner = full.shrink(16.0);
+        let mut root = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+
+        root.horizontal(|ui| {
+            let accent = if plan.mode == PlanMode::Regression { pal.red } else { pal.accent };
+            let (av_r, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+            self.paint_avatar(ui.painter(), av_r.center(), 13.0, pal, accent);
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("MEE6 Dynamic Insland — Painel Completo")
+                    .size(14.5)
+                    .strong()
+                    .color(pal.fg),
+            );
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let close_b = egui::Button::new(RichText::new("×").size(12.0).color(pal.sec))
+                    .fill(pal.card)
+                    .rounding(Rounding::same(10.0))
+                    .min_size(Vec2::new(28.0, 26.0));
+                if ui.add(close_b).clicked() {
+                    self.flush_config_if_needed(true);
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+
+                let back_b = egui::Button::new(
+                    RichText::new("Voltar para a ilha")
+                        .size(12.0)
+                        .strong()
+                        .color(Color32::WHITE),
+                )
+                .fill(pal.accent)
+                .rounding(Rounding::same(12.0))
+                .min_size(Vec2::new(0.0, 26.0));
+                if ui.add(back_b).clicked() {
+                    self.exit_studio_mode(ctx);
+                }
+            });
+        });
+
+        let drag_rect = Rect::from_min_size(inner.min, Vec2::new(inner.width() - 250.0, 30.0));
+        if root.interact(drag_rect, root.id().with("studio_drag"), Sense::drag()).drag_started() {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+
+        root.add_space(10.0);
+
+        egui::ScrollArea::both().auto_shrink([false, false]).show(&mut root, |root| {
+            root.set_min_width(900.0);
+            root.spacing_mut().item_spacing.x = 12.0;
+            root.columns(2, |cols| {
+                let card = egui::Frame::none()
+                    .fill(pal.card)
+                    .stroke(Stroke::new(1.0, pal.border))
+                    .rounding(Rounding::same(14.0))
+                    .inner_margin(egui::Margin::same(12.0));
+                for col in cols.iter_mut() {
+                    col.spacing_mut().item_spacing.x = 8.0;
+                }
+                card.show(&mut cols[0], |ui| {
+                    ui.set_min_width(ui.available_width());
+                    self.tab_connect_server(ui, pal, plan);
+                });
+                cols[0].add_space(10.0);
+                card.show(&mut cols[0], |ui| {
+                    ui.set_min_width(ui.available_width());
+                    self.tab_settings(ui, pal);
+                });
+                card.show(&mut cols[1], |ui| {
+                    ui.set_min_width(ui.available_width());
+                    self.tab_live_xp(ui, pal, plan, alert_active);
+                });
+                cols[1].add_space(10.0);
+                card.show(&mut cols[1], |ui| {
+                    ui.set_min_width(ui.available_width());
+                    self.tab_forecasts(ui, pal, plan);
+                });
+            });
+        });
+    }
+}
+
+fn choices<T: Copy + PartialEq, const N: usize>(
+    ui: &mut Ui, pal: IslandPalette, title: &str, current: &mut T,
+    values: [T; N], labels: [&str; N],
+) -> bool {
+    ui.horizontal(|ui| {
+        ui.add_sized([84.0, 25.0], egui::Label::new(RichText::new(title).size(12.0)));
+        let width = ((ui.available_width() - (N - 1) as f32 * ui.spacing().item_spacing.x) / N as f32).floor();
+        let mut changed = false;
+        for (value, label) in values.into_iter().zip(labels) {
+            let active = value == *current;
+            let button = egui::Button::new(RichText::new(label).size(11.5).color(if active { pal.fg } else { pal.sec }))
+                .rounding(8.0).stroke(if active { Stroke::new(1.0, pal.accent.linear_multiply(0.65)) } else { Stroke::NONE })
+                .fill(if active { pal.accent.linear_multiply(0.22) } else { pal.card_alt });
+            if ui.add_sized([width.max(36.0), 25.0], button).clicked() && !active {
+                *current = value;
+                changed = true;
+            }
+        }
+        changed
+    }).inner
+}
+
+fn compact_xp(v: u64) -> String {
+    if v >= 1_000_000 {
+        format!("{:.2}M", v as f64 / 1_000_000.0)
+    } else if v >= 1_000 {
+        format!("{:.2}K", v as f64 / 1_000.0)
+    } else {
+        v.to_string()
+    }
+}
+
+impl eframe::App for DynamicIslandApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.flush_config_if_needed(true);
+    }
+
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let now = Instant::now();
+        let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.05);
+        self.last_frame = now;
+
+        self.position_window(ctx);
+        self.poll_background(ctx);
+        self.tick_cooldown(dt);
+        self.flush_config_if_needed(false);
+
+        let mut raw_scroll_y = 0.0_f32;
+        ctx.input(|i| {
+            for ev in &i.events {
+                if let egui::Event::MouseWheel { delta, .. } = ev {
+                    raw_scroll_y += delta.y;
+                }
+            }
+        });
+
+        if !self.studio_mode
+            && self.expanded
+            && raw_scroll_y.abs() > 0.2
+            && self.last_scroll_switch.elapsed() >= StdDuration::from_millis(180)
+        {
+            if raw_scroll_y < 0.0 && self.active_tab + 1 < NUM_TABS {
+                self.active_tab += 1;
+                self.last_scroll_switch = now;
+            } else if raw_scroll_y > 0.0 && self.active_tab > 0 {
+                self.active_tab -= 1;
+                self.last_scroll_switch = now;
+            }
+        }
+
+        let pal = self.island_theme.palette();
+        let mut visuals = if pal.is_light {
+            egui::Visuals::light()
+        } else {
+            egui::Visuals::dark()
+        };
+        visuals.panel_fill = Color32::TRANSPARENT;
+        visuals.window_fill = Color32::TRANSPARENT;
+        visuals.override_text_color = Some(pal.fg);
+        visuals.extreme_bg_color = pal.card;
+        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, pal.border);
+        for state in [&mut visuals.widgets.inactive, &mut visuals.widgets.hovered, &mut visuals.widgets.active] {
+            state.rounding = Rounding::same(7.0);
+            state.bg_stroke = Stroke::NONE;
+            state.fg_stroke.color = pal.fg;
+        }
+        visuals.widgets.inactive.weak_bg_fill = pal.card;
+        visuals.widgets.hovered.weak_bg_fill = pal.card_alt;
+        visuals.widgets.active.weak_bg_fill = pal.accent.linear_multiply(0.28);
+        visuals.widgets.inactive.bg_fill = pal.card;
+        visuals.widgets.hovered.bg_fill = pal.card_alt;
+        visuals.selection.bg_fill = pal.accent;
+        ctx.set_visuals(visuals);
+
+        let plan = self.build_plan();
+        let alert_active = self
+            .alert_flash_until
+            .map(|t| Instant::now() < t)
+            .unwrap_or(false);
+
+        if self.studio_mode {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::none().fill(Color32::TRANSPARENT))
+                .show(ctx, |ui| {
+                    self.ui_studio_mode(ctx, ui, pal, &plan, alert_active);
+                });
+            ctx.request_repaint_after(StdDuration::from_millis(if self.timer_running || self.sync_busy { 16 } else { 60 }));
+            return;
+        }
+
+        let (tw, th) = self.target_dimensions();
+        let animating = self.physics.step(
+            dt,
+            tw,
+            th,
+            self.active_tab as f32,
+            self.expanded,
+            self.anim_style,
+            1.0,
+        );
+        let island_rect = self.current_island_rect(self.physics.width.value, self.physics.height.value);
+        let rad = self.island_corner_radius(island_rect);
+        let flat_top = self.island_shape == IslandShape::Notch
+            && self.island_position != IslandPosition::BottomCenter;
+        self.sync_win32_clip_region(ctx, island_rect, rad, flat_top);
+        if self.drag_offset.is_none() && !ctx.input(|i| i.pointer.primary_down()) {
+            self.update_hover(ctx, island_rect);
+        }
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(Color32::TRANSPARENT))
+            .show(ctx, |ui| {
+                if let Some(tab) = self.paint_island_chrome(ui, island_rect, pal, &plan, alert_active) {
+                    self.active_tab = tab;
+                }
+
+                if self.physics.expand_t.value < 0.42 {
+                    self.ui_collapsed_pill(ui, island_rect, pal, &plan, alert_active);
+                } else {
+                    self.ui_expanded_island(ctx, ui, island_rect, pal, &plan, alert_active);
+                }
+            });
+
+        if animating || self.timer_running || alert_active || self.sync_busy {
+            ctx.request_repaint_after(StdDuration::from_millis(8));
+        } else {
+            ctx.request_repaint_after(StdDuration::from_millis(40));
+        }
+    }
+}
+
+#[cfg(windows)]
+fn apply_window_round_region(hwnd: windows::Win32::Foundation::HWND, left: i32, top: i32, right: i32, bottom: i32, radius: i32, flat_top: bool) -> bool {
+    use windows::Win32::Graphics::Gdi::{
+        CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_OR,
+    };
+    unsafe {
+        let diam = (radius * 2).max(2);
+        let rgn = CreateRoundRectRgn(left, top, right + 1, bottom + 1, diam, diam);
+        if rgn.0.is_null() { return false; }
+        if flat_top {
+            let top_h = ((bottom - top) / 2).max(radius);
+            let top_rgn = CreateRectRgn(left, top, right, top + top_h);
+            if !top_rgn.0.is_null() {
+                let _ = CombineRgn(rgn, rgn, top_rgn, RGN_OR);
+                let _ = DeleteObject(top_rgn);
+            }
+        }
+        if SetWindowRgn(hwnd, rgn, true) == 0 {
+            let _ = DeleteObject(rgn);
+            return false;
+        }
+        true
+    }
+}
+
+#[cfg(windows)]
+fn get_cursor_pos_px() -> Option<(i32, i32)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pt = POINT::default();
+    unsafe {
+        if GetCursorPos(&mut pt).is_ok() {
+            Some((pt.x, pt.y))
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn get_cursor_pos_px() -> Option<(i32, i32)> {
+    None
+}
+
+#[cfg(windows)]
+fn get_primary_screen_size() -> (i32, i32) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+    unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
+}
+
+#[cfg(not(windows))]
+fn get_primary_screen_size() -> (i32, i32) {
+    (1920, 1080)
+}

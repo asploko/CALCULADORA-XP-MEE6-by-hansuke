@@ -1,8 +1,8 @@
 1 ICON "assets/logo.ico"
 
 1 VERSIONINFO
-FILEVERSION     3,0,0,0
-PRODUCTVERSION  3,0,0,0
+FILEVERSION     3,1,0,0
+PRODUCTVERSION  3,1,0,0
 FILEOS          0x40004
 FILETYPE        0x1
 BEGIN
@@ -11,13 +11,13 @@ BEGIN
     BLOCK "041604B0"
     BEGIN
       VALUE "CompanyName",      "hansuke"
-      VALUE "FileDescription",  "CALCULADORA-XP/MEE6 by hansuke"
-      VALUE "FileVersion",      "3.0.0.0"
-      VALUE "InternalName",     "CALCULADORA-XP-MEE6-by-hansuke"
+      VALUE "FileDescription",  "MEE6 Dynamic Insland by hansuke"
+      VALUE "FileVersion",      "3.1.0.0"
+      VALUE "InternalName",     "MEE6-Dynamic-Insland-by-hansuke"
       VALUE "LegalCopyright",   "Copyright (c) 2026 hansuke"
-      VALUE "OriginalFilename", "CALCULADORA-XP-MEE6-by-hansuke.exe"
-      VALUE "ProductName",      "CALCULADORA-XP/MEE6 by hansuke"
-      VALUE "ProductVersion",   "3.0.0.0"
+      VALUE "OriginalFilename", "MEE6-Dynamic-Insland-by-hansuke.exe"
+      VALUE "ProductName",      "MEE6 Dynamic Insland by hansuke"
+      VALUE "ProductVersion",   "3.1.0.0"
     END
   END
   BLOCK "VarFileInfo"

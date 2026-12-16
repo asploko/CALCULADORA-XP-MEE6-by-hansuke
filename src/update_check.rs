@@ -1,7 +1,7 @@
 //! Silent background GitHub Releases update checker using native Windows WinHttp.
 
 pub const RELEASES_URL: &str =
-    "https://github.com/asploko/CALCULADORA-XP-MEE6-by-hansuke/releases/latest";
+    "https://github.com/asploko/MEE6-Dynamic-Insland-by-hansuke/releases/latest";
 
 /// Compare semver strings like `"3.1.0"` vs `"3.0.0"`. Returns true if `latest > current`.
 pub fn is_newer_version(latest: &str, current: &str) -> bool {
@@ -33,7 +33,7 @@ pub fn extract_tag_name(json: &str) -> Option<String> {
 pub fn check_latest_release(current_version: &str) -> Option<String> {
     let body = winhttp_get(
         "api.github.com",
-        "/repos/asploko/CALCULADORA-XP-MEE6-by-hansuke/releases/latest",
+        "/repos/asploko/MEE6-Dynamic-Insland-by-hansuke/releases/latest",
     )?;
     let tag = extract_tag_name(&body)?;
     if is_newer_version(&tag, current_version) {
@@ -58,7 +58,7 @@ fn winhttp_get(host: &str, path: &str) -> Option<String> {
     };
 
     let to_wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
-    let ua = to_wide("CALCULADORA-XP-MEE6-by-hansuke");
+    let ua = to_wide("MEE6-Dynamic-Insland-by-hansuke");
     let host_w = to_wide(host);
     let path_w = to_wide(path);
     let method_w = to_wide("GET");
