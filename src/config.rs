@@ -29,6 +29,7 @@ pub struct IslandConfig {
     pub run_on_startup: bool,
     pub island_opacity: f32,
     pub discord_guild_id: String,
+    pub rank_hint: Option<usize>,
     pub discord_user_query: String,
     pub auto_sync_discord: bool,
     pub username: String,
@@ -65,6 +66,7 @@ impl Default for IslandConfig {
             run_on_startup: true,
             island_opacity: 0.96,
             discord_guild_id: String::new(),
+            rank_hint: None,
             discord_user_query: String::new(),
             auto_sync_discord: true,
             username: "hansuke".to_string(),
@@ -226,6 +228,9 @@ fn serialize_ini(cfg: &IslandConfig) -> String {
     out.push_str(&format!("run_on_startup={}\n", cfg.run_on_startup));
     out.push_str(&format!("island_opacity={:.2}\n", cfg.island_opacity));
     out.push_str(&format!("discord_guild_id={}\n", cfg.discord_guild_id.replace(['\r', '\n'], "")));
+    if let Some(rank) = cfg.rank_hint {
+        out.push_str(&format!("rank_hint={rank}\n"));
+    }
     out.push_str(&format!("discord_user_query={}\n", cfg.discord_user_query.replace(['\r', '\n'], "")));
     out.push_str(&format!("auto_sync_discord={}\n", cfg.auto_sync_discord));
     out.push_str(&format!("username={}\n", cfg.username.replace(['\r', '\n'], " ")));
@@ -276,6 +281,7 @@ fn parse_ini(text: &str) -> IslandConfig {
             "run_on_startup" => if let Ok(b) = v.parse::<bool>() { cfg.run_on_startup = b; },
             "island_opacity" => if let Ok(f) = v.parse::<f32>() { cfg.island_opacity = f.clamp(0.70, 1.0); },
             "discord_guild_id" => cfg.discord_guild_id = v.to_string(),
+            "rank_hint" => cfg.rank_hint = crate::mee6_api::rank_hint(v),
             "discord_user_query" => cfg.discord_user_query = v.to_string(),
             "auto_sync_discord" => if let Ok(b) = v.parse::<bool>() { cfg.auto_sync_discord = b; },
             "username" => if !v.is_empty() { cfg.username = v.to_string(); },
@@ -325,11 +331,13 @@ mod tests {
         cfg.island_theme = IslandTheme::Nord;
         cfg.island_shape = IslandShape::Notch;
         cfg.anim_style = AnimStyle::Snappy;
+        cfg.rank_hint = Some(510123);
         cfg.free_position = Some((315, 180));
         let parsed = parse_ini(&serialize_ini(&cfg));
         assert_eq!(parsed.island_theme, IslandTheme::Nord);
         assert_eq!(parsed.island_shape, IslandShape::Notch);
         assert_eq!(parsed.anim_style, AnimStyle::Snappy);
+        assert_eq!(parsed.rank_hint, cfg.rank_hint);
         assert_eq!(parsed.free_position, cfg.free_position);
     }
 }

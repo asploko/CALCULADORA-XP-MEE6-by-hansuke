@@ -21,7 +21,7 @@ use crate::math::{
     build_discord_markdown, calculate_xp_plan, format_minutes, format_xp_number, xp_for_level,
     DeadlineMode, Milestone, PlanMode, XPPlan,
 };
-use crate::mee6_api::{self, Mee6SyncData};
+use crate::mee6_api::{self, SyncEvent};
 use crate::sound::{self, AlertSound};
 use crate::spring::{AnimStyle, IslandPhysics};
 use crate::startup;
@@ -30,7 +30,7 @@ use crate::update_check;
 pub const CANVAS_W: f32 = 540.0;
 pub const CANVAS_H: f32 = 380.0;
 const STUDIO_W: f32 = 960.0;
-const STUDIO_H: f32 = 534.0;
+const STUDIO_H: f32 = 570.0;
 const COOLDOWN_SECS: f32 = 60.0;
 const NUM_TABS: usize = 4;
 
@@ -80,8 +80,10 @@ pub struct DynamicIslandApp {
     connected_rank: Option<usize>,
     last_sync_clock: Option<String>,
     sync_error: Option<String>,
-    sync_rx: Option<Receiver<Result<Mee6SyncData, String>>>,
+    sync_rx: Option<Receiver<SyncEvent>>,
     sync_busy: bool,
+    rank_hint: String,
+    searching: usize,
     last_auto_sync: Instant,
 
     // Dados ao vivo do jogador + alvo de previsão
@@ -181,6 +183,8 @@ impl DynamicIslandApp {
             sync_error: None,
             sync_rx: None,
             sync_busy: false,
+            rank_hint: cfg.rank_hint.map(|n| n.to_string()).unwrap_or_default(),
+            searching: 1,
             last_auto_sync: now_inst,
 
             username: cfg.username,
@@ -257,6 +261,12 @@ impl DynamicIslandApp {
             }
             return;
         }
+        let hint = mee6_api::rank_hint(&self.rank_hint);
+        if !self.rank_hint.trim().is_empty() && hint.is_none() {
+            self.sync_error = Some("Informe uma posição positiva ou deixe o campo vazio.".into());
+            return;
+        }
+        self.searching = hint.unwrap_or(1);
         self.sync_busy = true;
         self.sync_error = None;
         self.last_auto_sync = Instant::now();
@@ -266,8 +276,8 @@ impl DynamicIslandApp {
         let (tx, rx) = mpsc::channel();
         self.sync_rx = Some(rx);
         thread::spawn(move || {
-            let res = mee6_api::fetch_mee6_player(&guild, &query);
-            let _ = tx.send(res);
+            let res = mee6_api::fetch_mee6_player(&guild, &query, hint, &tx);
+            let _ = tx.send(SyncEvent::Finished(res));
         });
     }
 
@@ -327,6 +337,7 @@ impl DynamicIslandApp {
         cfg.free_position = self.free_position;
         cfg.run_on_startup = self.run_on_startup;
         cfg.discord_guild_id = self.discord_guild_id.clone();
+        cfg.rank_hint = mee6_api::rank_hint(&self.rank_hint);
         cfg.discord_user_query = self.discord_user_query.clone();
         cfg.auto_sync_discord = self.auto_sync_discord;
         cfg.username = self.username.clone();
@@ -386,7 +397,7 @@ impl DynamicIslandApp {
                 sound::play_alert_sound(self.alert_sound);
             }
             self.show_toast("⏰ Cooldown pronto! Mande mensagem (+XP)", 100.0);
-            if self.auto_sync_discord && !self.discord_guild_id.trim().is_empty() {
+            if self.auto_sync_discord && self.sync_error.is_none() && self.is_connected() {
                 self.start_discord_sync(false);
             }
         }
@@ -394,7 +405,15 @@ impl DynamicIslandApp {
 
     fn poll_background(&mut self, ctx: &egui::Context) {
         if let Some(rx) = &self.sync_rx {
-            if let Ok(result) = rx.try_recv() {
+            if let Ok(event) = rx.try_recv() {
+                let result = match event {
+                    SyncEvent::Searching(start) => {
+                        self.searching = start;
+                        return;
+                    }
+                    SyncEvent::Finished(result) => result,
+                };
+                self.last_auto_sync = Instant::now();
                 self.sync_busy = false;
                 self.sync_rx = None;
                 match result {
@@ -403,6 +422,7 @@ impl DynamicIslandApp {
                         self.sync_error = None;
                         self.connected_guild_name = Some(data.guild_name.clone());
                         self.connected_rank = Some(data.rank);
+                        self.rank_hint = data.rank.to_string();
                         self.last_sync_clock = Some(Local::now().format("%H:%M:%S").to_string());
                         self.username = data.username;
                         self.current_level = data.level;
@@ -443,6 +463,7 @@ impl DynamicIslandApp {
         }
 
         if self.auto_sync_discord
+            && self.sync_error.is_none() && self.is_connected()
             && !self.sync_busy
             && !self.discord_guild_id.trim().is_empty()
             && !self.discord_user_query.trim().is_empty()
@@ -581,7 +602,7 @@ impl DynamicIslandApp {
             match self.active_tab {
                 0 => (504.0, 214.0), // Live XP & Meta rápida
                 1 => (504.0, 302.0), // Previsões & Cronograma
-                2 => (504.0, if self.sync_error.is_some() { 294.0 } else { 266.0 }), // Conectar Servidor MEE6
+                2 => (504.0, if self.sync_error.is_some() { 332.0 } else { 304.0 }), // Conectar Servidor MEE6
                 _ => (504.0, 314.0), // Aparência & Sistema
             }
         } else if has_toast {
@@ -1374,7 +1395,7 @@ impl DynamicIslandApp {
         let (status, color) = if self.sync_busy {
             ("Sincronizando...", pal.accent)
         } else if self.sync_error.is_some() {
-            ("Falha na conexão", pal.red)
+            ("Busca interrompida", pal.orange)
         } else if connected {
             ("Conectado", pal.green)
         } else {
@@ -1389,7 +1410,9 @@ impl DynamicIslandApp {
         if let Some(error) = &self.sync_error {
             ui.label(RichText::new(error).size(11.0).color(pal.red));
         }
-        if connected && self.sync_error.is_none() {
+        if self.sync_busy {
+            ui.label(RichText::new(format!("Consultando a partir de #{}…", format_xp_number(self.searching as u64))).size(11.5).color(pal.sec));
+        } else if connected && self.sync_error.is_none() {
             ui.label(RichText::new("Para trocar de conta, informe o @usuário ou ID do Discord e sincronize.").size(11.0).color(pal.sec));
         } else if !connected {
             ui.label(RichText::new("Cole o link do ranking ou o ID do servidor e informe seu @usuário.").size(11.0).color(pal.sec));
@@ -1421,6 +1444,22 @@ impl DynamicIslandApp {
             });
         }
         if edited {
+            self.rank_hint.clear();
+            self.connected_rank = None;
+            self.connected_guild_name = None;
+            self.last_sync_clock = None;
+        }
+        ui.horizontal(|ui| {
+            let label = ui.add_sized([68.0, 29.0], egui::Label::new(RichText::new("Posição").size(12.0)));
+            let input = ui.add_sized([ui.available_width(), 29.0], egui::TextEdit::singleline(&mut self.rank_hint)
+                .font(FontId::proportional(12.0)).margin(egui::Margin::symmetric(9.0, 6.0))
+                .hint_text("Opcional · posição do /rank para acelerar a busca")).labelled_by(label.id);
+            edited |= input.changed();
+            enter |= input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        });
+        if edited {
+            self.sync_rx = None;
+            self.sync_busy = false;
             self.sync_error = None;
             self.mark_config_dirty();
         }
@@ -1430,10 +1469,15 @@ impl DynamicIslandApp {
                 self.mark_config_dirty();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let caption = if self.sync_busy { "Buscando..." } else if connected { "Sincronizar" } else { "Conectar" };
+                let caption = if self.sync_busy { "Cancelar" } else if connected { "Sincronizar" } else { "Conectar" };
                 let button = egui::Button::new(RichText::new(caption).size(12.0).strong().color(if pal.is_light { Color32::WHITE } else { pal.bg }))
                     .fill(pal.accent).rounding(9.0).min_size(Vec2::new(124.0, 29.0));
-                if ui.add_enabled(!self.sync_busy, button).clicked() || enter {
+                let clicked = ui.add(button).clicked();
+                if clicked && self.sync_busy {
+                    self.sync_rx = None;
+                    self.sync_busy = false;
+                    self.sync_error = Some("Busca cancelada. Sincronize para tentar novamente.".into());
+                } else if clicked || enter {
                     self.mark_config_dirty();
                     self.start_discord_sync(true);
                 }
@@ -1450,7 +1494,7 @@ impl DynamicIslandApp {
                 });
             });
         } else {
-            ui.label(RichText::new("Use o ranking público do MEE6. A busca inclui os primeiros 10.000 jogadores.").size(11.0).color(pal.sec));
+            ui.label(RichText::new("Sem posição, a busca percorre o ranking público e pode demorar.").size(11.0).color(pal.sec));
         }
     }
 

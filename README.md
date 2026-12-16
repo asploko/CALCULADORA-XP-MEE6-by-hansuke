@@ -11,7 +11,11 @@ Acompanhe seu nível no Discord e veja quanto falta para a próxima meta em uma 
 3. Informe seu nome de usuário do Discord, com ou sem @, ou seu ID numérico. Clique em **Conectar**.
 4. Em **Ao vivo**, escolha o nível desejado. Marque **Atualizar a cada minuto** na aba Servidor para sincronizar automaticamente.
 
-A consulta usa o ranking público do MEE6, sem senha ou token. A busca cobre os primeiros 10.000 jogadores. Se sua conta não aparecer, confira o servidor, a visibilidade do ranking e seu ID.
+A consulta usa o ranking público do MEE6, sem senha ou token. A busca percorre o ranking público sem um limite fixo de posições no aplicativo. A disponibilidade dos dados depende do MEE6.
+
+**Para acelerar a busca**, use o comando `/rank` no Discord e preencha o campo opcional **Posição** antes de conectar. Por exemplo, para a posição #500.211, digite `500211`. O aplicativo consulta primeiro essa faixa e salva a posição encontrada para as próximas sincronizações.
+
+Sem essa informação, a primeira busca começa no topo e pode demorar em servidores grandes. Acompanhe o progresso na aba **Servidor** ou clique em **Cancelar**. Se sua conta não aparecer, confira o servidor, a visibilidade do ranking e seu ID.
 
 ## Como usar
 

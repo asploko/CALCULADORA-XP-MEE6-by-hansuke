@@ -51,7 +51,22 @@ pub fn extract_guild_id(input: &str) -> Option<String> {
 }
 
 const PAGE_SIZE: usize = 1000;
-const MAX_PAGES: usize = 10;
+pub enum SyncEvent {
+    Searching(usize),
+    Finished(Result<Mee6SyncData, String>),
+}
+
+pub fn rank_hint(input: &str) -> Option<usize> {
+    input.trim().trim_start_matches('#').replace(['.', ',', ' '], "")
+        .parse::<u32>().ok().filter(|n| *n > 0).map(|n| n as usize)
+}
+
+// Check the last known page and its neighbors before scanning the remaining pages.
+fn search_pages(rank: Option<usize>) -> impl Iterator<Item = usize> {
+    let center = rank.and_then(|n| n.checked_sub(1)).map(|n| n / PAGE_SIZE);
+    let preferred = [center, center.and_then(|p| p.checked_sub(1)), center.map(|p| p + 1)];
+    preferred.into_iter().flatten().chain((0..).filter(move |p| !preferred.contains(&Some(*p))))
+}
 
 fn leaderboard_rank(page: usize, index: usize) -> usize {
     page * PAGE_SIZE + index + 1
@@ -69,7 +84,7 @@ fn matches_player(player: &RawPlayer, query: &str) -> bool {
     player.id == query || player.username.eq_ignore_ascii_case(query)
 }
 
-pub fn fetch_mee6_player(guild_input: &str, user_query: &str) -> Result<Mee6SyncData, String> {
+pub fn fetch_mee6_player(guild_input: &str, user_query: &str, hint: Option<usize>, tx: &std::sync::mpsc::Sender<SyncEvent>) -> Result<Mee6SyncData, String> {
     let guild_id = extract_guild_id(guild_input)
         .ok_or_else(|| "ID do servidor inválido (cole o ID ou link mee6.xyz/leaderboard/...)".to_string())?;
     let query = normalize_query(user_query);
@@ -77,13 +92,21 @@ pub fn fetch_mee6_player(guild_input: &str, user_query: &str) -> Result<Mee6Sync
         return Err("Digite seu @username ou ID do Discord".to_string());
     }
 
-    let mut guild_name = String::new();
-    let mut role_milestones = Vec::new();
-
-    for page in 0..MAX_PAGES {
+    let mut end = usize::MAX;
+    let mut first_ids = std::collections::HashSet::new();
+    for (attempt, page) in search_pages(hint).enumerate() {
+        if page >= end {
+            if attempt < 3 && hint.is_some() { continue; }
+            break;
+        }
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(350));
+        }
+        let start = leaderboard_rank(page, 0);
+        tx.send(SyncEvent::Searching(start)).map_err(|_| "Busca cancelada")?;
         let path = format!("/api/plugins/levels/leaderboard/{guild_id}?page={page}&limit={PAGE_SIZE}");
         let body = winhttp_get_bytes("mee6.xyz", &path)
-            .ok_or_else(|| "Sem conexão com mee6.xyz (ou leaderboard privado)".to_string())?;
+            .ok_or_else(|| "Falha na consulta. Tente novamente usando a posição do /rank.".to_string())?;
         let text = String::from_utf8_lossy(&body);
 
         match extract_json_u64(&text, "\"status_code\"") {
@@ -94,12 +117,15 @@ pub fn fetch_mee6_player(guild_input: &str, user_query: &str) -> Result<Mee6Sync
             _ => {}
         }
 
-        if page == 0 {
-            guild_name = extract_guild_name(&text).unwrap_or_else(|| format!("Servidor {guild_id}"));
-            role_milestones = extract_role_milestones(&text);
+        if !text.trim_end().ends_with('}') || extract_json_u64(&text, "\"page\"") != Some(page as u64) {
+            return Err("Página incompleta ou inesperada do MEE6. Tente novamente.".into());
         }
-
         let players = parse_players_from_page(&text);
+        if let Some(first) = players.first() {
+            if !first_ids.insert(first.id.clone()) {
+                return Err("O MEE6 repetiu uma página do ranking. Tente novamente.".into());
+            }
+        }
 
         for (idx, p) in players.iter().enumerate() {
             if matches_player(p, query) {
@@ -110,23 +136,23 @@ pub fn fetch_mee6_player(guild_input: &str, user_query: &str) -> Result<Mee6Sync
                     Some(make_circular_avatar(&img, 180))
                 });
                 return Ok(Mee6SyncData {
-                    guild_name,
+                    guild_name: extract_guild_name(&text).unwrap_or_else(|| format!("Servidor {guild_id}")),
                     username: p.username.clone(),
                     level: p.level,
                     current_xp: p.current_xp,
                     rank: leaderboard_rank(page, idx),
                     avatar,
-                    role_milestones,
+                    role_milestones: extract_role_milestones(&text),
                 });
             }
         }
 
         if players.len() < PAGE_SIZE {
-            return Err("Usuário ausente no ranking público. Confira o servidor e o nome ou ID.".into());
+            end = page;
+            if page == 0 || hint.is_none() || attempt >= 3 { break; }
         }
     }
-
-    Err(format!("Usuário não encontrado nas primeiras {} posições do ranking.", PAGE_SIZE * MAX_PAGES))
+    Err("Usuário ausente no ranking público. Confira o servidor e o nome ou ID.".into())
 }
 
 #[derive(Debug, Clone)]
@@ -327,6 +353,7 @@ fn winhttp_get_bytes(host: &str, path: &str) -> Option<Vec<u8>> {
         if session.is_null() {
             return None;
         }
+        let _ = windows::Win32::Networking::WinHttp::WinHttpSetTimeouts(session, 10000, 10000, 15000, 60000);
         let connect = WinHttpConnect(session, PCWSTR(host_w.as_ptr()), 443, 0);
         if connect.is_null() {
             let _ = WinHttpCloseHandle(session);
@@ -395,6 +422,18 @@ fn winhttp_get_bytes(_host: &str, _path: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deep_search_and_hint() {
+        assert_eq!(search_pages(None).nth(500), Some(500));
+        assert_eq!(leaderboard_rank(500, 999), 501000);
+        assert_eq!(rank_hint("#500.001"), Some(500001));
+        assert_eq!(rank_hint("0"), None);
+        assert_eq!(search_pages(Some(500001)).take(5).collect::<Vec<_>>(), [500,499,501,0,1]);
+        let mut pages = search_pages(Some(1985)).take(1002).collect::<Vec<_>>();
+        pages.sort();
+        assert_eq!(pages, (0..1002).collect::<Vec<_>>());
+    }
 
     #[test]
     fn rank_after_first_thousand() {

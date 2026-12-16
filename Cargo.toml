@@ -1,6 +1,6 @@
 [package]
 name = "mee6-dynamic-insland"
-version = "3.1.0"
+version = "3.1.1"
 edition = "2021"
 description = "MEE6 Dynamic Insland by hansuke - Dynamic Island nativa em Rust para Windows integrada a Calculadora de XP MEE6"
 
