@@ -767,10 +767,10 @@ impl DynamicIslandApp {
 
     fn sync_win32_clip_region(&mut self, ctx: &egui::Context, rect: Rect, radius: f32, flat_top: bool) {
         let ppp = ctx.pixels_per_point().max(1.0);
-        let l = (rect.left() * ppp).floor() as i32;
-        let t = (rect.top() * ppp).floor() as i32;
-        let r = (rect.right() * ppp).ceil() as i32;
-        let b = (rect.bottom() * ppp).ceil() as i32;
+        let l = (rect.left() * ppp).round() as i32;
+        let t = (rect.top() * ppp).round() as i32;
+        let r = (rect.right() * ppp).round() as i32;
+        let b = (rect.bottom() * ppp).round() as i32;
         let rad = (radius * ppp).round() as i32;
         let key = (l, t, r, b, rad, flat_top);
         #[cfg(windows)]
@@ -864,7 +864,7 @@ impl DynamicIslandApp {
             _ => Rounding::same(rad),
         };
 
-        painter.rect_filled(rect, rounding, pal.bg);
+
 
         let accent = if alert_active {
             pal.green
@@ -881,7 +881,7 @@ impl DynamicIslandApp {
         } else {
             pal.border
         };
-        painter.rect_stroke(rect.shrink(0.5), rounding, Stroke::new(1.0_f32, border_col));
+        paint_shell(painter, rect, rounding, pal.bg, border_col);
 
         let mut clicked_tab = None;
         if t > 0.55 {
@@ -1783,8 +1783,7 @@ impl DynamicIslandApp {
         let rad = 20.0;
         self.sync_win32_clip_region(ctx, full, rad, false);
 
-        ui.painter().rect_filled(full, Rounding::same(rad), pal.bg);
-        ui.painter().rect_stroke(full.shrink(0.5), Rounding::same(rad), Stroke::new(1.0_f32, pal.border));
+        paint_shell(ui.painter(), full, Rounding::same(rad), pal.bg, pal.border);
 
         let inner = full.shrink(16.0);
         let mut root = ui.new_child(egui::UiBuilder::new().max_rect(inner));
@@ -1867,6 +1866,20 @@ impl DynamicIslandApp {
             });
         });
     }
+}
+
+// SetWindowRgn defines the outer silhouette. Fill through that edge so egui
+// only anti-aliases the inner curve, even on fractional DPI scales.
+fn paint_shell(painter: &egui::Painter, rect: Rect, corners: Rounding, bg: Color32, edge: Color32) {
+    let scale = painter.ctx().pixels_per_point();
+    let width = (1.5 * scale).round().max(2.0) / scale;
+    let inset = |r: f32| (r - width).max(0.0);
+    let inner = Rounding {
+        nw: inset(corners.nw), ne: inset(corners.ne),
+        sw: inset(corners.sw), se: inset(corners.se),
+    };
+    painter.rect_filled(rect.expand(1.0 / scale), Rounding::ZERO, edge);
+    painter.rect_filled(rect.shrink(width), inner, bg);
 }
 
 fn choices<T: Copy + PartialEq, const N: usize>(
@@ -1995,7 +2008,10 @@ impl eframe::App for DynamicIslandApp {
             self.anim_style,
             1.0,
         );
-        let island_rect = self.current_island_rect(self.physics.width.value, self.physics.height.value);
+        let bounds = self.current_island_rect(self.physics.width.value, self.physics.height.value);
+        let ppp = ctx.pixels_per_point();
+        let snap = |p: Pos2| Pos2::new((p.x * ppp).round() / ppp, (p.y * ppp).round() / ppp);
+        let island_rect = Rect::from_min_max(snap(bounds.min), snap(bounds.max));
         let rad = self.island_corner_radius(island_rect);
         let flat_top = self.island_shape == IslandShape::Notch
             && self.island_position != IslandPosition::BottomCenter;

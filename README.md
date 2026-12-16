@@ -41,8 +41,8 @@ Acompanhe o progresso na aba **Servidor** ou clique em **Cancelar**. Se sua cont
 
 Abra **Ajustes → Lembrete** para escolher o modo. A escolha fica salva. Mudar de modo interrompe o ciclo atual.
 
-- **Automático** (padrão) — Clique em **▶ 01:10** na aba Ao vivo. O timer reinicia a cada 70 segundos.
-- **Confirmado** — Após enviar uma mensagem no Discord, clique em **Enviei mensagem** no centro da ilha recolhida ou em **Ao vivo** para iniciar 60 segundos. Quando o tempo acabar, o botão fica verde e aguarda sua próxima confirmação. O aplicativo não lê suas mensagens.
+- **Automático** — Clique em **▶ 01:10** na aba Ao vivo. O timer reinicia a cada 70 segundos.
+- **Confirmado** (padrão para quem ainda não salvou uma preferência) — Após enviar uma mensagem no Discord, clique em **Enviei mensagem** no centro da ilha recolhida ou em **Ao vivo** para iniciar 60 segundos. Quando o tempo acabar, o botão fica verde e aguarda sua próxima confirmação. O aplicativo não lê suas mensagens.
 
 Nos últimos 10 segundos o timer pulsa em amarelo. Ao terminar, o alerta toca uma vez se o som estiver habilitado. Clique na contagem para pausar ou retomar. Para expandir a ilha, clique fora do timer. O lembrete não confirma se o MEE6 concedeu XP.
 

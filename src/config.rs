@@ -61,7 +61,7 @@ impl Default for IslandConfig {
             chart_layout: ChartLayout::UltraRings,
             export_format: ExportFormat::Wide16x9,
             alert_sound: AlertSound::AppleChime,
-            confirm_message: false,
+            confirm_message: true,
             sound_enabled: true,
             auto_add_xp: true,
             hover_expand: true,
@@ -352,7 +352,8 @@ mod tests {
         assert_eq!(parsed.anim_style, AnimStyle::Snappy);
         assert_eq!(parsed.rank_cache.lookup("123456789012345678", "example"), Some(510123));
         assert!(parsed.confirm_message);
-        assert!(!parse_ini("").confirm_message);
+        assert!(parse_ini("").confirm_message);
+        assert!(!parse_ini("confirm_message=false").confirm_message);
         assert_eq!(parsed.rank_hint, cfg.rank_hint);
         assert_eq!(parsed.free_position, cfg.free_position);
     }
