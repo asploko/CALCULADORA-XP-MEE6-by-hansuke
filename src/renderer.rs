@@ -3,6 +3,7 @@
 
 use std::f32::consts::PI;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
 use image::{imageops::FilterType, RgbaImage};
@@ -897,17 +898,18 @@ fn draw_progress_ring(
 }
 
 fn draw_embedded_logo(pm: &mut Pixmap, x: f32, y: f32, size: u32) {
+    static CACHED_LOGO_24: OnceLock<Option<Vec<u8>>> = OnceLock::new();
     const LOGO_BYTES: &[u8] = include_bytes!("../assets/logo.png");
-    if let Ok(dyn_img) = image::load_from_memory(LOGO_BYTES) {
-        let resized = image::imageops::resize(&dyn_img.to_rgba8(), size, size, FilterType::Lanczos3);
-        let mut premul = Vec::with_capacity((size * size * 4) as usize);
-        for px in resized.pixels() {
-            let a = px.0[3] as u32;
-            premul.push(((px.0[0] as u32 * a + 127) / 255) as u8);
-            premul.push(((px.0[1] as u32 * a + 127) / 255) as u8);
-            premul.push(((px.0[2] as u32 * a + 127) / 255) as u8);
-            premul.push(px.0[3]);
-        }
+
+    let premul_opt = if size == 24 {
+        CACHED_LOGO_24
+            .get_or_init(|| decode_premul_logo(LOGO_BYTES, 24))
+            .clone()
+    } else {
+        decode_premul_logo(LOGO_BYTES, size)
+    };
+
+    if let Some(premul) = premul_opt {
         if let Some(logo_pm) =
             IntSize::from_wh(size, size).and_then(|sz| Pixmap::from_vec(premul, sz))
         {
@@ -921,6 +923,20 @@ fn draw_embedded_logo(pm: &mut Pixmap, x: f32, y: f32, size: u32) {
             );
         }
     }
+}
+
+fn decode_premul_logo(bytes: &[u8], size: u32) -> Option<Vec<u8>> {
+    let dyn_img = image::load_from_memory(bytes).ok()?;
+    let resized = image::imageops::resize(&dyn_img.to_rgba8(), size, size, FilterType::Lanczos3);
+    let mut premul = Vec::with_capacity((size * size * 4) as usize);
+    for px in resized.pixels() {
+        let a = px.0[3] as u32;
+        premul.push(((px.0[0] as u32 * a + 127) / 255) as u8);
+        premul.push(((px.0[1] as u32 * a + 127) / 255) as u8);
+        premul.push(((px.0[2] as u32 * a + 127) / 255) as u8);
+        premul.push(px.0[3]);
+    }
+    Some(premul)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1005,6 +1021,37 @@ pub fn pixmap_to_straight_rgba(pm: &Pixmap) -> Vec<u8> {
         out.push(c.alpha());
     }
     out
+}
+
+/// Fast 2x2 box-filter downscale (1920x1080 -> 960x540 straight RGBA) for ultra-low RAM live preview.
+pub fn pixmap_to_half_preview_rgba(pm: &Pixmap) -> (usize, usize, Vec<u8>) {
+    let w = pm.width() as usize;
+    let h = pm.height() as usize;
+    let pw = w / 2;
+    let ph = h / 2;
+    let pixels = pm.pixels();
+    let mut out = Vec::with_capacity(pw * ph * 4);
+
+    for y in 0..ph {
+        let row0 = (y * 2) * w;
+        let row1 = (y * 2 + 1) * w;
+        for x in 0..pw {
+            let x0 = x * 2;
+            let p00 = pixels[row0 + x0];
+            let p01 = pixels[row0 + x0 + 1];
+            let p10 = pixels[row1 + x0];
+            let p11 = pixels[row1 + x0 + 1];
+            // Infographic background is 100% opaque (alpha=255), so averaging premultiplied channels is exact
+            let r = ((p00.red() as u16 + p01.red() as u16 + p10.red() as u16 + p11.red() as u16) >> 2) as u8;
+            let g = ((p00.green() as u16 + p01.green() as u16 + p10.green() as u16 + p11.green() as u16) >> 2) as u8;
+            let b = ((p00.blue() as u16 + p01.blue() as u16 + p10.blue() as u16 + p11.blue() as u16) >> 2) as u8;
+            out.push(r);
+            out.push(g);
+            out.push(b);
+            out.push(255);
+        }
+    }
+    (pw, ph, out)
 }
 
 // ---- Vector Primitives ----

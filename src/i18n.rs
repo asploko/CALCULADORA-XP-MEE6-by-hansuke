@@ -684,4 +684,61 @@ impl Lang {
             Lang::Es => format!("Rango estimado entre {fast} (optimista) y {slow} (conservador)."),
         }
     }
+
+    // ---- 1-Minute MEE6 Cooldown Reminder ----
+    pub fn ui_sec_reminder(self) -> &'static str {
+        match self {
+            Lang::Pt => "AVISO DE MENSAGEM (1 MIN)",
+            Lang::En => "MESSAGE REMINDER (1 MIN)",
+            Lang::Es => "AVISO DE MENSAJE (1 MIN)",
+        }
+    }
+
+    pub fn ui_btn_start(self) -> &'static str {
+        match self {
+            Lang::Pt => "Iniciar",
+            Lang::En => "Start",
+            Lang::Es => "Iniciar",
+        }
+    }
+
+    pub fn ui_btn_pause(self) -> &'static str {
+        match self {
+            Lang::Pt => "Pausar",
+            Lang::En => "Pause",
+            Lang::Es => "Pausar",
+        }
+    }
+
+    pub fn ui_btn_reset(self) -> &'static str {
+        match self {
+            Lang::Pt => "Reiniciar",
+            Lang::En => "Reset",
+            Lang::Es => "Reiniciar",
+        }
+    }
+
+    pub fn ui_chk_sound(self) -> &'static str {
+        match self {
+            Lang::Pt => "Som de alerta",
+            Lang::En => "Alert sound",
+            Lang::Es => "Sonido de alerta",
+        }
+    }
+
+    pub fn ui_reminder_alert(self, cycles: u32) -> String {
+        match self {
+            Lang::Pt => format!("Hora de mandar mensagem no Discord! (Ciclo #{cycles})"),
+            Lang::En => format!("Time to send a message on Discord! (Cycle #{cycles})"),
+            Lang::Es => format!("¡Hora de enviar un mensaje en Discord! (Ciclo #{cycles})"),
+        }
+    }
+
+    pub fn ui_reminder_cycles(self, cycles: u32) -> String {
+        match self {
+            Lang::Pt => format!("Avisos enviados: {cycles}"),
+            Lang::En => format!("Alerts triggered: {cycles}"),
+            Lang::Es => format!("Avisos enviados: {cycles}"),
+        }
+    }
 }

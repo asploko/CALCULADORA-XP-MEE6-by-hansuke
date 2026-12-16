@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
+use std::time::{Duration as StdDuration, Instant};
 
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime};
 use eframe::egui::{
@@ -17,7 +18,8 @@ use crate::i18n::Lang;
 use crate::math::{calculate_xp_plan, xp_for_level, PlanMode, XPPlan};
 use crate::ocr::{analyze_rank_image, make_circular_avatar, RankOcrResult};
 use crate::renderer::{
-    pixmap_to_straight_rgba, render_infographic, FontPack, CANVAS_H, CANVAS_W,
+    pixmap_to_half_preview_rgba, pixmap_to_straight_rgba, render_infographic, FontPack, CANVAS_H,
+    CANVAS_W,
 };
 use crate::theme::{AppPalette, AppTheme, ChartLayout, ChartTheme};
 
@@ -41,15 +43,22 @@ pub struct Mee6PlannerApp {
     dl_hour: u32,
     dl_minute: u32,
 
-    // Media & Rendering state
+    // Media & Rendering state (low-RAM: no persistent 8.3 MB Pixmap in memory)
     logo_tex: Option<TextureHandle>,
     avatar: Option<RgbaImage>,
     avatar_tex: Option<TextureHandle>,
     fonts: Result<FontPack, String>,
     cached_plan: XPPlan,
-    cached_pixmap: Option<Pixmap>,
     preview_tex: Option<TextureHandle>,
     dirty: bool,
+
+    // 1-Minute MEE6 Cooldown Reminder
+    reminder_running: bool,
+    reminder_remaining_secs: f32,
+    reminder_last_tick: Option<Instant>,
+    reminder_sound: bool,
+    reminder_cycles: u32,
+    reminder_flash_until: Option<Instant>,
 
     // Async OCR
     ocr_rx: Option<Receiver<RankOcrResult>>,
@@ -62,8 +71,8 @@ pub struct Mee6PlannerApp {
 impl Mee6PlannerApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_native_ui_font(&cc.egui_ctx);
-        let app_theme = AppTheme::WatchUltra;
-        let chart_theme = ChartTheme::WatchUltra;
+        let app_theme = AppTheme::Obsidian;
+        let chart_theme = ChartTheme::Obsidian;
         let chart_layout = ChartLayout::UltraRings;
         apply_app_theme(&cc.egui_ctx, app_theme);
 
@@ -109,9 +118,14 @@ impl Mee6PlannerApp {
             avatar_tex: None,
             fonts,
             cached_plan: initial_plan,
-            cached_pixmap: None,
             preview_tex: None,
             dirty: true,
+            reminder_running: false,
+            reminder_remaining_secs: 60.0,
+            reminder_last_tick: None,
+            reminder_sound: true,
+            reminder_cycles: 0,
+            reminder_flash_until: None,
             ocr_rx: None,
             ocr_busy: false,
             status_msg: initial_status,
@@ -126,6 +140,26 @@ impl Mee6PlannerApp {
         let day = self.dl_day.clamp(1, max_d);
         let date = NaiveDate::from_ymd_opt(self.dl_year, self.dl_month, day)?;
         date.and_hms_opt(self.dl_hour.min(23), self.dl_minute.min(59), 0)
+    }
+
+    fn effective_chart_theme(&self) -> ChartTheme {
+        if self.separate_png_theme {
+            self.chart_theme
+        } else {
+            self.app_theme.matching_chart_theme()
+        }
+    }
+
+    fn render_full_export_pixmap(&self) -> Option<Pixmap> {
+        let fonts = self.fonts.as_ref().ok()?;
+        Some(render_infographic(
+            &self.cached_plan,
+            self.avatar.as_ref(),
+            fonts,
+            self.lang,
+            self.effective_chart_theme(),
+            self.chart_layout,
+        ))
     }
 
     fn rebuild_if_dirty(&mut self, ctx: &egui::Context) {
@@ -152,28 +186,36 @@ impl Mee6PlannerApp {
             self.lang,
         );
 
-        let effective_chart_theme = if self.separate_png_theme {
-            self.chart_theme
-        } else {
-            self.app_theme.matching_chart_theme()
-        };
-
-        if let Ok(fonts) = &self.fonts {
-            let pm = render_infographic(
-                &self.cached_plan,
-                self.avatar.as_ref(),
-                fonts,
-                self.lang,
-                effective_chart_theme,
-                self.chart_layout,
-            );
-            let rgba = pixmap_to_straight_rgba(&pm);
-            let color_img =
-                ColorImage::from_rgba_unmultiplied([CANVAS_W as usize, CANVAS_H as usize], &rgba);
+        // Render and downscale to 960x540 for live preview, then immediately drop the 8.3 MB 1080p Pixmap
+        if let Some(pm) = self.render_full_export_pixmap() {
+            let (pw, ph, rgba) = pixmap_to_half_preview_rgba(&pm);
+            let color_img = ColorImage::from_rgba_unmultiplied([pw, ph], &rgba);
             self.preview_tex =
                 Some(ctx.load_texture("infographic_preview", color_img, TextureOptions::LINEAR));
-            self.cached_pixmap = Some(pm);
         }
+    }
+
+    fn tick_reminder(&mut self, ctx: &egui::Context) {
+        if !self.reminder_running {
+            self.reminder_last_tick = None;
+            return;
+        }
+        let now = Instant::now();
+        if let Some(last) = self.reminder_last_tick {
+            let dt = now.duration_since(last).as_secs_f32();
+            self.reminder_remaining_secs -= dt;
+            if self.reminder_remaining_secs <= 0.0 {
+                self.reminder_cycles += 1;
+                self.reminder_remaining_secs = 60.0;
+                self.reminder_flash_until = Some(now + StdDuration::from_secs(5));
+                self.status_msg = self.lang.ui_reminder_alert(self.reminder_cycles);
+                if self.reminder_sound {
+                    play_notification_beep();
+                }
+            }
+        }
+        self.reminder_last_tick = Some(now);
+        ctx.request_repaint_after(StdDuration::from_millis(250));
     }
 
     fn set_avatar(&mut self, ctx: &egui::Context, img: Option<RgbaImage>) {
@@ -352,7 +394,7 @@ impl Mee6PlannerApp {
     }
 
     fn save_png_dialog(&mut self) {
-        let Some(pm) = &self.cached_pixmap else {
+        let Some(pm) = self.render_full_export_pixmap() else {
             return;
         };
 
@@ -391,10 +433,10 @@ impl Mee6PlannerApp {
     }
 
     fn copy_image_to_clipboard(&mut self) {
-        let Some(pm) = &self.cached_pixmap else {
+        let Some(pm) = self.render_full_export_pixmap() else {
             return;
         };
-        let rgba = pixmap_to_straight_rgba(pm);
+        let rgba = pixmap_to_straight_rgba(&pm);
         let img_data = arboard::ImageData {
             width: CANVAS_W as usize,
             height: CANVAS_H as usize,
@@ -414,6 +456,7 @@ impl Mee6PlannerApp {
 impl eframe::App for Mee6PlannerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_ocr(ctx);
+        self.tick_reminder(ctx);
 
         if self.detect_ctrl_v(ctx) {
             let text_focused = ctx.wants_keyboard_input();
@@ -477,7 +520,7 @@ impl eframe::App for Mee6PlannerApp {
                     ui.label(RichText::new(&self.status_msg).size(12.0).color(pal.text_secondary));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
-                            RichText::new("CALCULADORA-XP/MEE6 by hansuke • v2.0")
+                            RichText::new("CALCULADORA-XP/MEE6 by hansuke • v2.1")
                                 .size(11.5)
                                 .color(pal.text_muted),
                         );
@@ -935,7 +978,7 @@ impl eframe::App for Mee6PlannerApp {
                                             self.dirty = true;
                                         }
                                     }
-                                    if idx < 2 {
+                                    if idx < 4 {
                                         cols[col].add_space(4.0);
                                     }
                                 }
@@ -976,12 +1019,101 @@ impl eframe::App for Mee6PlannerApp {
                                             self.chart_theme = *theme;
                                             self.dirty = true;
                                         }
-                                        if idx < 2 {
+                                        if idx < 4 {
                                             cols[col].add_space(4.0);
                                         }
                                     }
                                 });
                             }
+                        });
+
+                        ui.add_space(10.0);
+
+                        // STEP 5: 1-Minute MEE6 Cooldown Message Reminder
+                        step_card(ui, pal, "5", self.lang.ui_sec_reminder(), |ui| {
+                            let secs = self.reminder_remaining_secs.ceil().clamp(0.0, 60.0) as u32;
+                            let mins = secs / 60;
+                            let rem_s = secs % 60;
+                            let progress = (1.0 - (self.reminder_remaining_secs / 60.0)).clamp(0.0, 1.0);
+
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("{mins:02}:{rem_s:02}"))
+                                        .size(26.0)
+                                        .strong()
+                                        .color(if self.reminder_running {
+                                            pal.accent
+                                        } else {
+                                            pal.text_primary
+                                        }),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if subtle_button(ui, pal, self.lang.ui_btn_reset()).clicked() {
+                                        self.reminder_remaining_secs = 60.0;
+                                        self.reminder_last_tick = if self.reminder_running {
+                                            Some(Instant::now())
+                                        } else {
+                                            None
+                                        };
+                                    }
+                                    ui.add_space(4.0);
+                                    let toggle_lbl = if self.reminder_running {
+                                        self.lang.ui_btn_pause()
+                                    } else {
+                                        self.lang.ui_btn_start()
+                                    };
+                                    let toggle_btn = egui::Button::new(
+                                        RichText::new(toggle_lbl)
+                                            .size(11.5)
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(if self.reminder_running {
+                                        pal.red
+                                    } else {
+                                        pal.accent
+                                    })
+                                    .rounding(Rounding::same(8.0))
+                                    .min_size(Vec2::new(62.0, 26.0));
+                                    if ui.add(toggle_btn).clicked() {
+                                        self.reminder_running = !self.reminder_running;
+                                        self.reminder_last_tick = if self.reminder_running {
+                                            Some(Instant::now())
+                                        } else {
+                                            None
+                                        };
+                                    }
+                                });
+                            });
+
+                            ui.add_space(6.0);
+                            let (bar_rect, _) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 6.0),
+                                egui::Sense::hover(),
+                            );
+                            ui.painter().rect_filled(bar_rect, Rounding::same(3.0), pal.track);
+                            let mut fill_rect = bar_rect;
+                            fill_rect.set_width((bar_rect.width() * progress).max(0.0));
+                            if fill_rect.width() >= 2.0 {
+                                ui.painter().rect_filled(fill_rect, Rounding::same(3.0), pal.accent);
+                            }
+
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.checkbox(
+                                    &mut self.reminder_sound,
+                                    RichText::new(self.lang.ui_chk_sound())
+                                        .size(11.5)
+                                        .color(pal.text_secondary),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.label(
+                                        RichText::new(self.lang.ui_reminder_cycles(self.reminder_cycles))
+                                            .size(11.0)
+                                            .color(pal.text_muted),
+                                    );
+                                });
+                            });
                         });
                     });
             });
@@ -1102,6 +1234,30 @@ impl eframe::App for Mee6PlannerApp {
         egui::CentralPanel::default()
             .frame(Frame::none().fill(pal.studio).inner_margin(Margin::same(16.0)))
             .show(ctx, |ui| {
+                // Flash reminder banner for 5 seconds when 60s timer triggers
+                if let Some(until) = self.reminder_flash_until {
+                    if Instant::now() < until {
+                        Frame::none()
+                            .fill(pal.accent)
+                            .rounding(Rounding::same(12.0))
+                            .inner_margin(Margin::symmetric(16.0, 9.0))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(self.lang.ui_reminder_alert(self.reminder_cycles))
+                                            .size(13.0)
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                    );
+                                });
+                            });
+                        ui.add_space(10.0);
+                    } else {
+                        self.reminder_flash_until = None;
+                    }
+                }
+
                 Frame::none()
                     .fill(pal.preview_frame)
                     .stroke(Stroke::new(1.0_f32, pal.border))
@@ -1341,18 +1497,24 @@ fn apply_app_theme(ctx: &egui::Context, theme: AppTheme) {
     } else {
         egui::Visuals::dark()
     };
+    visuals.override_text_color = Some(pal.text_primary);
     visuals.window_fill = pal.sidebar;
+    visuals.window_stroke = Stroke::new(1.0_f32, pal.border_strong);
     visuals.panel_fill = pal.studio;
     visuals.extreme_bg_color = pal.input;
     visuals.widgets.noninteractive.bg_fill = pal.card;
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, pal.text_primary);
     visuals.widgets.inactive.bg_fill = pal.input;
     visuals.widgets.inactive.weak_bg_fill = pal.input;
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, pal.text_primary);
     visuals.widgets.inactive.rounding = Rounding::same(9.0);
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, pal.border);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, pal.border_strong);
     visuals.widgets.hovered.bg_fill = pal.input_hover;
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, pal.text_primary);
     visuals.widgets.hovered.rounding = Rounding::same(9.0);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, pal.border_strong);
     visuals.widgets.active.bg_fill = pal.accent;
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
     visuals.widgets.active.rounding = Rounding::same(9.0);
     visuals.selection.bg_fill = pal.accent;
     visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
@@ -1360,3 +1522,15 @@ fn apply_app_theme(ctx: &egui::Context, theme: AppTheme) {
     style.visuals = visuals;
     ctx.set_style(style);
 }
+
+#[cfg(target_os = "windows")]
+fn play_notification_beep() {
+    use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+    use windows::Win32::UI::WindowsAndMessaging::MB_OK;
+    unsafe {
+        let _ = MessageBeep(MB_OK);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn play_notification_beep() {}
