@@ -1,6 +1,6 @@
 [package]
 name = "mee6-xp-planner"
-version = "2.2.1"
+version = "3.0.0"
 edition = "2021"
 description = "CALCULADORA-XP/MEE6 by hansuke - Calculadora de progressão/regressão de XP do MEE6 com infográfico Apple Bento Grid 1920x1080"
 
@@ -25,6 +25,7 @@ windows = { version = "0.58", features = [
     "Foundation",
     "Foundation_Collections",
     "Win32_Media_Audio",
+    "Win32_Networking_WinHttp",
 ] }
 
 # Perfil de compilação ultra-compacto para executável único (.exe)

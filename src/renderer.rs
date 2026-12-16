@@ -14,10 +14,11 @@ use tiny_skia::{
 
 use crate::i18n::Lang;
 use crate::math::{PlanMode, ScenarioResult, XPPlan};
-use crate::theme::{ChartLayout, ChartPalette, ChartTheme};
+use crate::theme::{ChartLayout, ChartPalette, ChartTheme, ExportFormat};
 
 pub const CANVAS_W: u32 = 1920;
 pub const CANVAS_H: u32 = 1080;
+pub const SQUARE_SZ: u32 = 1080;
 
 pub struct FontPack {
     pub regular: FontVec,
@@ -115,7 +116,7 @@ struct RenderColors {
     pill_alpha: u8,
 }
 
-/// Render the full 1920x1080 Apple-editorial infographic in the selected theme & layout.
+/// Render the full Apple-editorial infographic (1920x1080 16:9 or 1080x1080 1:1).
 pub fn render_infographic(
     plan: &XPPlan,
     avatar: Option<&RgbaImage>,
@@ -123,6 +124,7 @@ pub fn render_infographic(
     lang: Lang,
     theme: ChartTheme,
     layout: ChartLayout,
+    format: ExportFormat,
 ) -> Pixmap {
     let pal: ChartPalette = theme.palette();
     let bg_color = RgbaColor::from_tuple(pal.bg);
@@ -160,6 +162,10 @@ pub fn render_infographic(
         pill_alpha: pal.pill_alpha,
     };
 
+    if format == ExportFormat::Square1x1 {
+        return render_square_infographic(plan, avatar, fonts, lang, bg_color, &colors, is_regression, is_reached);
+    }
+
     let mut pm = Pixmap::new(CANVAS_W, CANVAS_H).expect("1920x1080 pixmap allocation");
     pm.fill(bg_color.to_skia());
 
@@ -192,7 +198,7 @@ pub fn render_infographic(
 
     draw_text(&mut pm, &fonts.bold, 15.0, 68.0, 68.0, eyebrow, colors.accent, 1.4);
     draw_text(&mut pm, &fonts.bold, 54.0, 66.0, 128.0, &title, colors.white, -0.8);
-    draw_text(
+    let sub_w = draw_text(
         &mut pm,
         &fonts.regular,
         20.0,
@@ -202,6 +208,21 @@ pub fn render_infographic(
         colors.silver,
         0.0,
     );
+
+    // Optional Next Milestone Pill in Header
+    if let Some(ms) = &plan.next_milestone {
+        let ms_txt = lang.ui_next_milestone_label(
+            &ms.name,
+            ms.level,
+            &lang.format_number(ms.xp_remaining),
+        );
+        let mx = 68.0 + sub_w + 18.0;
+        if mx + 360.0 < 1520.0 {
+            let mw = measure_text(&fonts.semibold, 13.5, &ms_txt, 0.0) + 28.0;
+            fill_rounded_rect(&mut pm, mx, 139.0, mw, 30.0, 15.0, colors.accent.with_alpha(colors.pill_alpha));
+            draw_text(&mut pm, &fonts.semibold, 13.5, mx + 14.0, 159.0, &ms_txt, colors.accent, 0.0);
+        }
+    }
 
     // Top-right Brand Pill with embedded logo
     let badge_text = "CALCULADORA-XP/MEE6 by hansuke";
@@ -239,6 +260,159 @@ pub fn render_infographic(
 
     // Shared Bottom Scenarios Card
     render_scenarios_footer(&mut pm, plan, fonts, lang, &colors, is_regression);
+    pm
+}
+
+/// Dedicated 1080x1080 (1:1 Square) Apple Card — ideal for Discord mobile & social sharing.
+#[allow(clippy::too_many_arguments)]
+fn render_square_infographic(
+    plan: &XPPlan,
+    avatar: Option<&RgbaImage>,
+    fonts: &FontPack,
+    lang: Lang,
+    bg_color: RgbaColor,
+    c: &RenderColors,
+    is_regression: bool,
+    is_reached: bool,
+) -> Pixmap {
+    let mut pm = Pixmap::new(SQUARE_SZ, SQUARE_SZ).expect("1080x1080 pixmap allocation");
+    pm.fill(bg_color.to_skia());
+
+    let (eyebrow, title, diff_label, diff_val, verb_msgs) = if is_regression {
+        (
+            lang.eyebrow_regression(),
+            lang.title_regression(plan.target_level),
+            lang.diff_label_regression(),
+            format!("-{} XP", lang.format_number(plan.abs_xp_difference)),
+            lang.verb_msgs_regression(),
+        )
+    } else if is_reached {
+        (
+            lang.eyebrow_reached(),
+            lang.title_reached(plan.target_level),
+            lang.diff_label_reached(),
+            "0 XP".to_string(),
+            lang.verb_msgs_progression(),
+        )
+    } else {
+        (
+            lang.eyebrow_progression(),
+            lang.title_progression(plan.target_level),
+            lang.diff_label_progression(),
+            format!("+{} XP", lang.format_number(plan.abs_xp_difference)),
+            lang.verb_msgs_progression(),
+        )
+    };
+
+    // Header
+    draw_text(&mut pm, &fonts.bold, 14.0, 52.0, 62.0, eyebrow, c.accent, 1.3);
+    draw_text(&mut pm, &fonts.bold, 48.0, 50.0, 114.0, &title, c.white, -0.8);
+    draw_text(&mut pm, &fonts.regular, 18.0, 52.0, 148.0, &plan.subtitle_text, c.silver, 0.0);
+
+    // Top-right mini logo badge
+    draw_embedded_logo(&mut pm, 992.0, 54.0, 36);
+
+    // Card 1: Profile + Dual Fitness Rings
+    let pad = 48.0;
+    let cw = 1080.0 - pad * 2.0;
+    draw_bento_card(&mut pm, pad, 178.0, cw, 310.0, c.card_bg, c.hairline);
+
+    let r_cx = pad + 158.0;
+    let r_cy = 178.0 + 155.0;
+    let lvl_ratio = if plan.current_level_max_xp > 0 {
+        (plan.current_level_xp as f32 / plan.current_level_max_xp as f32).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    draw_progress_ring(&mut pm, r_cx, r_cy, 116.0, 20.0, plan.progress_ratio as f32, c.accent.with_alpha(44), c.accent);
+    draw_progress_ring(&mut pm, r_cx, r_cy, 86.0, 20.0, lvl_ratio, c.secondary_accent.with_alpha(44), c.secondary_accent);
+    draw_avatar(
+        &mut pm,
+        avatar,
+        &plan.username,
+        r_cx - 56.0,
+        r_cy - 56.0,
+        112,
+        fonts,
+        c.avatar_bg,
+        c.hairline_strong,
+        c.white,
+    );
+
+    let ix = pad + 314.0;
+    let disp_name = truncate_text(&fonts.bold, 34.0, &plan.username, cw - 344.0);
+    draw_text(&mut pm, &fonts.bold, 34.0, ix, 240.0, &disp_name, c.white, -0.5);
+    let flow = format!("{} {} → {} {}", lang.level_word(), plan.current_level, lang.level_word(), plan.target_level);
+    draw_text(&mut pm, &fonts.semibold, 20.0, ix, 276.0, &flow, c.accent, 0.0);
+    let diff_line = format!("{diff_label}: {diff_val} ({:.1}%)", plan.progress_percent);
+    draw_text(&mut pm, &fonts.bold, 22.0, ix, 336.0, &diff_line, c.white, -0.2);
+    let ratio = format!(
+        "{} / {} XP",
+        lang.format_number(plan.current_total_xp),
+        lang.format_number(plan.target_total_xp)
+    );
+    draw_text(&mut pm, &fonts.regular, 17.0, ix, 370.0, &ratio, c.silver, 0.0);
+
+    if let Some(ms) = &plan.next_milestone {
+        let ms_txt = lang.ui_next_milestone_label(&ms.name, ms.level, &lang.format_number(ms.xp_remaining));
+        let ms_trim = truncate_text(&fonts.semibold, 14.0, &ms_txt, cw - 360.0);
+        let mw = measure_text(&fonts.semibold, 14.0, &ms_trim, 0.0) + 24.0;
+        fill_rounded_rect(&mut pm, ix, 404.0, mw, 32.0, 16.0, c.accent.with_alpha(c.pill_alpha));
+        draw_text(&mut pm, &fonts.semibold, 14.0, ix + 12.0, 425.0, &ms_trim, c.accent, 0.0);
+    } else {
+        let lvl_sub = lang.xp_in_level(
+            &lang.format_number(plan.current_level_xp),
+            &lang.format_number(plan.current_level_max_xp),
+            plan.current_level,
+        );
+        draw_text(&mut pm, &fonts.regular, 15.0, ix, 424.0, &lvl_sub, c.muted, 0.0);
+    }
+
+    // Card 2: Giant Keynote Hero
+    draw_bento_card(&mut pm, pad, 512.0, cw, 260.0, c.card_bg, c.hairline);
+    let (hero_eyebrow, hero_value, hero_sub) = hero_metrics(plan, lang, verb_msgs);
+    draw_text(&mut pm, &fonts.bold, 13.5, pad + 34.0, 554.0, hero_eyebrow, c.silver, 1.2);
+    let h_sz = if hero_value.len() > 10 { 86.0 } else { 104.0 };
+    draw_text(&mut pm, &fonts.bold, h_sz, pad + 32.0, 668.0, &hero_value, c.white, -2.4);
+    draw_text(&mut pm, &fonts.semibold, 22.0, pad + 34.0, 714.0, &hero_sub, c.accent, 0.0);
+    draw_text(&mut pm, &fonts.regular, 15.0, pad + 34.0, 750.0, lang.hero_footnote(), c.silver, 0.0);
+
+    // Card 3: 3-Column Scenarios Footer
+    draw_bento_card(&mut pm, pad, 796.0, cw, 232.0, c.card_bg, c.hairline);
+    draw_text(&mut pm, &fonts.bold, 12.5, pad + 30.0, 832.0, lang.scenarios_header(), c.silver, 1.0);
+
+    let col_w = (cw - 60.0) / 3.0;
+    let items = [
+        (&plan.optimistic, c.green),
+        (&plan.medium, c.accent),
+        (&plan.conservative, c.orange),
+    ];
+    for (i, (sc, col)) in items.iter().enumerate() {
+        let sx = pad + 30.0 + i as f32 * col_w;
+        if i > 0 {
+            draw_line(&mut pm, sx - 14.0, 856.0, sx - 14.0, 1004.0, c.hairline, 1.0);
+        }
+        let sign = if is_regression { "-" } else { "" };
+        let pl = format!("{} • {}{}", sc.label, sign, sc.xp_per_msg);
+        let pw = measure_text(&fonts.semibold, 13.5, &pl, 0.0) + 32.0;
+        fill_rounded_rect(&mut pm, sx, 856.0, pw, 28.0, 14.0, col.with_alpha(c.pill_alpha));
+        fill_circle(&mut pm, sx + 13.0, 870.0, 3.5, *col);
+        draw_text(&mut pm, &fonts.semibold, 13.5, sx + 22.0, 875.0, &pl, *col, 0.0);
+
+        let primary = sc
+            .daily_time_str
+            .as_deref()
+            .unwrap_or(&sc.total_time_str);
+        let psz = if primary.len() > 10 { 30.0 } else { 36.0 };
+        draw_text(&mut pm, &fonts.bold, psz, sx, 938.0, primary, c.white, -0.8);
+        let meta = format!("{} msgs", lang.format_number(sc.total_messages));
+        draw_text(&mut pm, &fonts.regular, 15.0, sx, 976.0, &meta, c.silver, 0.0);
+        if plan.has_deadline {
+            let tot = format!("Total: {}", sc.total_time_str);
+            draw_text(&mut pm, &fonts.regular, 14.0, sx, 1000.0, &tot, c.muted, 0.0);
+        }
+    }
+
     pm
 }
 

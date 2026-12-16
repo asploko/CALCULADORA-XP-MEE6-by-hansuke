@@ -1,12 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod config;
 mod i18n;
 mod math;
 mod ocr;
 mod renderer;
 mod sound;
 mod theme;
+mod update_check;
 
 use std::sync::Arc;
 

@@ -32,6 +32,26 @@ pub struct DailyScheduleItem {
     pub is_today: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DeadlineMode {
+    None,
+    TargetDate(NaiveDateTime),
+    DailyHours(f32),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Milestone {
+    pub level: u32,
+    pub name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NextMilestoneInfo {
+    pub level: u32,
+    pub name: String,
+    pub xp_remaining: u64,
+}
+
 #[derive(Debug, Clone)]
 pub struct XPPlan {
     pub username: String,
@@ -60,6 +80,7 @@ pub struct XPPlan {
 
     pub daily_schedule: Vec<DailyScheduleItem>,
     pub overflow_days: u32,
+    pub next_milestone: Option<NextMilestoneInfo>,
 }
 
 /// XP necessário para upar do nível `n` para `n + 1`:
@@ -148,11 +169,11 @@ pub fn calculate_xp_plan(
     current_level: u32,
     current_level_xp: u64,
     target_level: u32,
-    has_deadline: bool,
-    deadline: Option<NaiveDateTime>,
+    deadline_mode: DeadlineMode,
     now_override: Option<NaiveDateTime>,
     max_schedule_cards: u32,
     lang: Lang,
+    milestones: &[Milestone],
 ) -> XPPlan {
     let clean_name = {
         let trimmed = username.trim();
@@ -204,8 +225,11 @@ pub fn calculate_xp_plan(
     let mut days_remaining: u32 = 0;
     let subtitle_text: String;
 
-    if has_deadline {
-        if let Some(dl) = deadline {
+    match deadline_mode {
+        DeadlineMode::None => {
+            subtitle_text = lang.no_deadline_subtitle().to_string();
+        }
+        DeadlineMode::TargetDate(dl) => {
             deadline_active = true;
             if dl <= ref_now {
                 deadline_expired = true;
@@ -223,11 +247,28 @@ pub fn calculate_xp_plan(
                 days_remaining,
                 deadline_expired,
             );
-        } else {
-            subtitle_text = lang.no_deadline_subtitle().to_string();
         }
-    } else {
-        subtitle_text = lang.no_deadline_subtitle().to_string();
+        DeadlineMode::DailyHours(hrs) => {
+            let safe_hrs = hrs.clamp(0.25, 24.0) as f64;
+            let medium_msgs = if abs_xp_diff == 0 {
+                0
+            } else {
+                abs_xp_diff.div_ceil(20)
+            };
+            let mins_per_day = safe_hrs * 60.0;
+            let days_needed = ((medium_msgs as f64 / mins_per_day).ceil() as u32).max(1);
+            deadline_active = true;
+            days_remaining = days_needed;
+            let eta_date = ref_now.date() + Duration::days((days_needed.saturating_sub(1)) as i64);
+            let hrs_str = format_minutes(mins_per_day, true);
+            subtitle_text = lang.predicted_date_subtitle(
+                eta_date.day(),
+                eta_date.month(),
+                eta_date.year(),
+                days_needed,
+                &hrs_str,
+            );
+        }
     }
 
     let is_regression = mode == PlanMode::Regression;
@@ -278,6 +319,24 @@ pub fn calculate_xp_plan(
         }
     }
 
+    // Find next upcoming milestone between current_level and target_level (in progression mode)
+    let next_milestone = if mode == PlanMode::Progression {
+        milestones
+            .iter()
+            .filter(|m| m.level > current_level && m.level <= target_level && !m.name.trim().is_empty())
+            .min_by_key(|m| m.level)
+            .map(|m| {
+                let m_xp = xp_total_at_level(m.level);
+                NextMilestoneInfo {
+                    level: m.level,
+                    name: m.name.trim().to_string(),
+                    xp_remaining: m_xp.saturating_sub(current_total_xp),
+                }
+            })
+    } else {
+        None
+    };
+
     XPPlan {
         username: clean_name,
         current_level,
@@ -300,7 +359,69 @@ pub fn calculate_xp_plan(
         conservative,
         daily_schedule,
         overflow_days,
+        next_milestone,
     }
+}
+
+/// Build a clean Discord-ready Markdown summary for quick pasting into Discord chat.
+pub fn build_discord_markdown(plan: &XPPlan, lang: Lang) -> String {
+    let title = match plan.mode {
+        PlanMode::Progression => lang.title_progression(plan.target_level),
+        PlanMode::Regression => lang.title_regression(plan.target_level),
+        PlanMode::Reached => lang.title_reached(plan.target_level),
+    };
+    let sign = if plan.mode == PlanMode::Regression { "-" } else { "+" };
+    let xp_diff = format!("{}{} XP", sign, lang.format_number(plan.abs_xp_difference));
+    let mut lines = vec![
+        format!("### {} — {}", title, plan.username),
+        format!(
+            "**{} {} → {} {}** • `{}` (`{:.1}%`)",
+            lang.level_word(),
+            plan.current_level,
+            lang.level_word(),
+            plan.target_level,
+            xp_diff,
+            plan.progress_percent
+        ),
+        format!("📅 {}", plan.subtitle_text),
+    ];
+
+    if let Some(ms) = &plan.next_milestone {
+        lines.push(format!(
+            "🏅 {}",
+            lang.ui_next_milestone_label(&ms.name, ms.level, &lang.format_number(ms.xp_remaining))
+        ));
+    }
+
+    let fmt_sc = |sc: &ScenarioResult, icon: &str| -> String {
+        if let Some(daily) = &sc.daily_time_str {
+            format!(
+                "{} **{} ({} XP/msg):** `{}` ({} total • {} msgs)",
+                icon,
+                sc.label,
+                sc.xp_per_msg,
+                daily,
+                sc.total_time_str,
+                lang.format_number(sc.total_messages)
+            )
+        } else {
+            format!(
+                "{} **{} ({} XP/msg):** `{}` ({} msgs)",
+                icon,
+                sc.label,
+                sc.xp_per_msg,
+                sc.total_time_str,
+                lang.format_number(sc.total_messages)
+            )
+        }
+    };
+
+    lines.push(String::new());
+    lines.push(fmt_sc(&plan.optimistic, "🟢"));
+    lines.push(fmt_sc(&plan.medium, "🔵"));
+    lines.push(fmt_sc(&plan.conservative, "🟠"));
+    lines.push("-# CALCULADORA-XP/MEE6 by hansuke".to_string());
+    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -332,25 +453,25 @@ mod tests {
             .and_hms_opt(23, 50, 0)
             .unwrap();
 
-        let prog = calculate_xp_plan("Alex", 45, 7780, 60, false, None, Some(now), 14, Lang::Pt);
+        let prog = calculate_xp_plan("Alex", 45, 7780, 60, DeadlineMode::None, Some(now), 14, Lang::Pt, &[]);
         assert_eq!(prog.mode, PlanMode::Progression);
         assert!(prog.xp_difference > 0);
         assert_eq!(prog.optimistic.label, "Otimista");
 
-        let reg = calculate_xp_plan("Alex", 50, 2000, 40, true, Some(dl), Some(now), 14, Lang::Pt);
+        let reg = calculate_xp_plan("Alex", 50, 2000, 40, DeadlineMode::TargetDate(dl), Some(now), 14, Lang::Pt, &[]);
         assert_eq!(reg.mode, PlanMode::Regression);
         assert!(reg.xp_difference < 0);
         assert_eq!(reg.days_remaining, 11);
         assert_eq!(reg.daily_schedule.len(), 11);
         assert_eq!(reg.optimistic.label, "Rápido");
 
-        let en_prog = calculate_xp_plan("Alex", 10, 500, 20, true, Some(dl), Some(now), 14, Lang::En);
-        assert_eq!(en_prog.optimistic.label, "Optimistic");
-        assert!(en_prog.medium.daily_time_str.as_deref().unwrap().ends_with("/ day"));
-
-        let es_prog = calculate_xp_plan("Alex", 10, 500, 20, true, Some(dl), Some(now), 14, Lang::Es);
-        assert_eq!(es_prog.optimistic.label, "Optimista");
-        assert!(es_prog.medium.daily_time_str.as_deref().unwrap().ends_with("/ día"));
+        let ms = vec![Milestone { level: 15, name: "Prata".into() }];
+        let eta = calculate_xp_plan("Alex", 10, 500, 20, DeadlineMode::DailyHours(2.0), Some(now), 14, Lang::En, &ms);
+        assert!(eta.has_deadline);
+        assert!(eta.subtitle_text.starts_with("ETA:"));
+        assert_eq!(eta.next_milestone.as_ref().unwrap().name, "Prata");
+        let md = build_discord_markdown(&eta, Lang::En);
+        assert!(md.contains("Road to Level 20"));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Native Apple-inspired egui desktop interface for CALCULADORA-XP/MEE6 by hansuke (v2.0).
+//! Native Apple-inspired egui desktop interface for CALCULADORA-XP/MEE6 by hansuke (v3.0).
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -6,23 +6,35 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration as StdDuration, Instant};
 
-use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime};
+use chrono::{Datelike, Duration, Local, NaiveDate};
 use eframe::egui::{
     self, Align, Color32, ColorImage, FontData, FontDefinitions, FontFamily, Frame, Key, Layout,
-    Margin, RichText, Rounding, Stroke, TextureHandle, TextureOptions, Vec2,
+    Margin, RichText, Rounding, Stroke, TextureHandle, TextureOptions, UserAttentionType, Vec2,
+    ViewportCommand, WindowLevel,
 };
 use image::RgbaImage;
 use tiny_skia::Pixmap;
 
+use crate::config::{load_config, save_config, SavedConfig};
 use crate::i18n::Lang;
-use crate::math::{calculate_xp_plan, xp_for_level, PlanMode, XPPlan};
+use crate::math::{
+    build_discord_markdown, calculate_xp_plan, xp_for_level, DeadlineMode, Milestone, PlanMode,
+    XPPlan,
+};
 use crate::ocr::{analyze_rank_image, make_circular_avatar, RankOcrResult};
 use crate::renderer::{
-    pixmap_to_half_preview_rgba, pixmap_to_straight_rgba, render_infographic, FontPack, CANVAS_H,
-    CANVAS_W,
+    pixmap_to_half_preview_rgba, pixmap_to_straight_rgba, render_infographic, FontPack,
 };
 use crate::sound::{play_alert_sound, AlertSound};
-use crate::theme::{AppPalette, AppTheme, ChartLayout, ChartTheme};
+use crate::theme::{AppPalette, AppTheme, ChartLayout, ChartTheme, ExportFormat};
+use crate::update_check::{check_latest_release, RELEASES_URL};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScheduleTab {
+    Free,
+    TargetDate,
+    DailyHours,
+}
 
 pub struct Mee6PlannerApp {
     // Language, Themes, Layout & Settings Modal
@@ -31,6 +43,7 @@ pub struct Mee6PlannerApp {
     chart_theme: ChartTheme,
     separate_png_theme: bool,
     chart_layout: ChartLayout,
+    export_format: ExportFormat,
     settings_open: bool,
 
     // Inputs
@@ -38,14 +51,21 @@ pub struct Mee6PlannerApp {
     current_level: u32,
     current_level_xp: u64,
     target_level: u32,
-    has_deadline: bool,
+    schedule_tab: ScheduleTab,
     dl_day: u32,
     dl_month: u32,
     dl_year: i32,
     dl_hour: u32,
     dl_minute: u32,
+    daily_hours: f32,
 
-    // Media & Rendering state (low-RAM: no persistent 8.3 MB Pixmap in memory)
+    // Milestones / Server Roles
+    milestones: Vec<Milestone>,
+    new_ms_level: u32,
+    new_ms_name: String,
+    show_milestones: bool,
+
+    // Media & Rendering state (low-RAM: no persistent 1080p Pixmap in memory)
     logo_tex: Option<TextureHandle>,
     avatar: Option<RgbaImage>,
     avatar_tex: Option<TextureHandle>,
@@ -53,19 +73,24 @@ pub struct Mee6PlannerApp {
     cached_plan: XPPlan,
     preview_tex: Option<TextureHandle>,
     dirty: bool,
+    config_dirty: bool,
 
-    // 1-Minute MEE6 Cooldown Reminder
+    // 1-Minute MEE6 Cooldown Reminder + Mini-Timer Overlay
     reminder_running: bool,
     reminder_remaining_secs: f32,
     reminder_last_tick: Option<Instant>,
     reminder_sound: bool,
     alert_sound: AlertSound,
+    auto_add_xp: bool,
     reminder_cycles: u32,
     reminder_flash_until: Option<Instant>,
+    mini_timer_mode: bool,
 
-    // Async OCR
+    // Async OCR & Update Checker
     ocr_rx: Option<Receiver<RankOcrResult>>,
     ocr_busy: bool,
+    update_rx: Option<Receiver<Option<String>>>,
+    available_update: Option<String>,
 
     // Status bar feedback
     status_msg: String,
@@ -74,20 +99,28 @@ pub struct Mee6PlannerApp {
 impl Mee6PlannerApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_native_ui_font(&cc.egui_ctx);
-        let app_theme = AppTheme::Obsidian;
-        let chart_theme = ChartTheme::Obsidian;
-        let chart_layout = ChartLayout::UltraRings;
-        apply_app_theme(&cc.egui_ctx, app_theme);
+        let saved = load_config();
+        apply_app_theme(&cc.egui_ctx, saved.app_theme);
 
         let default_dl = Local::now().naive_local() + Duration::days(10);
-        let lang = Lang::Pt;
         let fonts = FontPack::load();
         let initial_status = match &fonts {
-            Ok(_) => lang.ui_ready_status().into(),
+            Ok(_) => saved.lang.ui_ready_status().into(),
             Err(e) => format!("Font error: {e}"),
         };
 
-        let initial_plan = calculate_xp_plan("Player", 45, 7780, 60, false, None, None, 14, lang);
+        let initial_plan = calculate_xp_plan(
+            &saved.username,
+            saved.current_level,
+            saved.current_level_xp,
+            saved.target_level,
+            DeadlineMode::None,
+            None,
+            14,
+            saved.lang,
+            &saved.milestones,
+        );
+
         let logo_tex = image::load_from_memory(include_bytes!("../assets/logo.png"))
             .ok()
             .map(|img| {
@@ -100,23 +133,36 @@ impl Mee6PlannerApp {
                     .load_texture("app_logo", ci, TextureOptions::LINEAR)
             });
 
+        // Silent background check for newer GitHub Release
+        let (utx, urx) = mpsc::channel();
+        thread::spawn(move || {
+            let latest = check_latest_release(env!("CARGO_PKG_VERSION"));
+            let _ = utx.send(latest);
+        });
+
         Self {
-            lang,
-            app_theme,
-            chart_theme,
-            separate_png_theme: false,
-            chart_layout,
+            lang: saved.lang,
+            app_theme: saved.app_theme,
+            chart_theme: saved.chart_theme,
+            separate_png_theme: saved.separate_png_theme,
+            chart_layout: saved.chart_layout,
+            export_format: saved.export_format,
             settings_open: false,
-            username: "Player".to_string(),
-            current_level: 45,
-            current_level_xp: 7780,
-            target_level: 60,
-            has_deadline: false,
+            username: saved.username,
+            current_level: saved.current_level,
+            current_level_xp: saved.current_level_xp,
+            target_level: saved.target_level,
+            schedule_tab: ScheduleTab::Free,
             dl_day: default_dl.day(),
             dl_month: default_dl.month(),
             dl_year: default_dl.year(),
             dl_hour: 23,
             dl_minute: 50,
+            daily_hours: saved.daily_hours,
+            milestones: saved.milestones,
+            new_ms_level: (saved.current_level + 5).min(999),
+            new_ms_name: String::new(),
+            show_milestones: false,
             logo_tex,
             avatar: None,
             avatar_tex: None,
@@ -124,27 +170,70 @@ impl Mee6PlannerApp {
             cached_plan: initial_plan,
             preview_tex: None,
             dirty: true,
+            config_dirty: false,
             reminder_running: false,
             reminder_remaining_secs: 60.0,
             reminder_last_tick: None,
-            reminder_sound: true,
-            alert_sound: AlertSound::AppleChime,
+            reminder_sound: saved.reminder_sound,
+            alert_sound: saved.alert_sound,
+            auto_add_xp: saved.auto_add_xp,
             reminder_cycles: 0,
             reminder_flash_until: None,
+            mini_timer_mode: false,
             ocr_rx: None,
             ocr_busy: false,
+            update_rx: Some(urx),
+            available_update: None,
             status_msg: initial_status,
         }
     }
 
-    fn current_deadline(&self) -> Option<NaiveDateTime> {
-        if !self.has_deadline {
-            return None;
+    fn persist_if_needed(&mut self) {
+        if !self.config_dirty {
+            return;
         }
-        let max_d = days_in_month(self.dl_year, self.dl_month);
-        let day = self.dl_day.clamp(1, max_d);
-        let date = NaiveDate::from_ymd_opt(self.dl_year, self.dl_month, day)?;
-        date.and_hms_opt(self.dl_hour.min(23), self.dl_minute.min(59), 0)
+        self.config_dirty = false;
+        let cfg = SavedConfig {
+            lang: self.lang,
+            app_theme: self.app_theme,
+            chart_theme: self.chart_theme,
+            separate_png_theme: self.separate_png_theme,
+            chart_layout: self.chart_layout,
+            export_format: self.export_format,
+            alert_sound: self.alert_sound,
+            reminder_sound: self.reminder_sound,
+            auto_add_xp: self.auto_add_xp,
+            username: self.username.clone(),
+            current_level: self.current_level,
+            current_level_xp: self.current_level_xp,
+            target_level: self.target_level,
+            daily_hours: self.daily_hours,
+            milestones: self.milestones.clone(),
+        };
+        save_config(&cfg);
+    }
+
+    fn mark_changed(&mut self) {
+        self.dirty = true;
+        self.config_dirty = true;
+    }
+
+    fn current_deadline_mode(&self) -> DeadlineMode {
+        match self.schedule_tab {
+            ScheduleTab::Free => DeadlineMode::None,
+            ScheduleTab::TargetDate => {
+                let max_d = days_in_month(self.dl_year, self.dl_month);
+                let day = self.dl_day.clamp(1, max_d);
+                if let Some(date) = NaiveDate::from_ymd_opt(self.dl_year, self.dl_month, day) {
+                    if let Some(dt) = date.and_hms_opt(self.dl_hour.min(23), self.dl_minute.min(59), 0)
+                    {
+                        return DeadlineMode::TargetDate(dt);
+                    }
+                }
+                DeadlineMode::None
+            }
+            ScheduleTab::DailyHours => DeadlineMode::DailyHours(self.daily_hours),
+        }
     }
 
     fn effective_chart_theme(&self) -> ChartTheme {
@@ -164,6 +253,7 @@ impl Mee6PlannerApp {
             self.lang,
             self.effective_chart_theme(),
             self.chart_layout,
+            self.export_format,
         ))
     }
 
@@ -178,25 +268,51 @@ impl Mee6PlannerApp {
             self.current_level_xp = max_xp;
         }
 
-        let dl = self.current_deadline();
         self.cached_plan = calculate_xp_plan(
             &self.username,
             self.current_level,
             self.current_level_xp,
             self.target_level,
-            self.has_deadline,
-            dl,
+            self.current_deadline_mode(),
             None,
             14,
             self.lang,
+            &self.milestones,
         );
 
-        // Render and downscale to 960x540 for live preview, then immediately drop the 8.3 MB 1080p Pixmap
         if let Some(pm) = self.render_full_export_pixmap() {
             let (pw, ph, rgba) = pixmap_to_half_preview_rgba(&pm);
             let color_img = ColorImage::from_rgba_unmultiplied([pw, ph], &rgba);
             self.preview_tex =
                 Some(ctx.load_texture("infographic_preview", color_img, TextureOptions::LINEAR));
+        }
+    }
+
+    fn add_xp_message(&mut self, xp_gain: u64) {
+        self.current_level_xp = self.current_level_xp.saturating_add(xp_gain);
+        while self.current_level < 999 {
+            let max_xp = xp_for_level(self.current_level);
+            if self.current_level_xp >= max_xp {
+                self.current_level_xp -= max_xp;
+                self.current_level += 1;
+            } else {
+                break;
+            }
+        }
+        self.mark_changed();
+    }
+
+    fn toggle_mini_timer(&mut self, ctx: &egui::Context, enable: bool) {
+        self.mini_timer_mode = enable;
+        if enable {
+            self.settings_open = false;
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::AlwaysOnTop));
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::new(280.0, 92.0)));
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(336.0, 108.0)));
+        } else {
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::new(840.0, 540.0)));
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(1040.0, 640.0)));
         }
     }
 
@@ -214,13 +330,31 @@ impl Mee6PlannerApp {
                 self.reminder_remaining_secs = 60.0;
                 self.reminder_flash_until = Some(now + StdDuration::from_secs(5));
                 self.status_msg = self.lang.ui_reminder_alert(self.reminder_cycles);
+                if self.auto_add_xp {
+                    self.add_xp_message(20);
+                }
                 if self.reminder_sound {
                     play_alert_sound(self.alert_sound);
+                }
+                // Flash Windows taskbar icon if window is not focused
+                if !ctx.input(|i| i.focused) {
+                    ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
+                        UserAttentionType::Informational,
+                    ));
                 }
             }
         }
         self.reminder_last_tick = Some(now);
         ctx.request_repaint_after(StdDuration::from_millis(250));
+    }
+
+    fn poll_update_check(&mut self) {
+        if let Some(rx) = &self.update_rx {
+            if let Ok(latest) = rx.try_recv() {
+                self.available_update = latest;
+                self.update_rx = None;
+            }
+        }
     }
 
     fn set_avatar(&mut self, ctx: &egui::Context, img: Option<RgbaImage>) {
@@ -285,7 +419,7 @@ impl Mee6PlannerApp {
                 self.current_level_xp = xp.min(max_xp);
             }
 
-            self.dirty = true;
+            self.mark_changed();
             if res.warnings.is_empty() {
                 self.status_msg = format!(
                     "OCR OK: {} • {} {} • {} XP",
@@ -402,7 +536,7 @@ impl Mee6PlannerApp {
         let Some(pm) = self.render_full_export_pixmap() else {
             return;
         };
-
+        let (w, h) = self.export_format.dimensions();
         let slug: String = self
             .username
             .chars()
@@ -410,13 +544,13 @@ impl Mee6PlannerApp {
             .take(30)
             .collect();
         let default_name = format!(
-            "mee6_xp_{}_lvl{}.png",
+            "mee6_xp_{}_lvl{}_{w}x{h}.png",
             if slug.is_empty() { "usuario" } else { &slug },
             self.target_level
         );
 
         if let Some(path) = rfd::FileDialog::new()
-            .set_title("Salvar PNG (1920x1080)")
+            .set_title("Salvar PNG")
             .set_file_name(&default_name)
             .add_filter("PNG Image", &["png"])
             .save_file()
@@ -424,7 +558,7 @@ impl Mee6PlannerApp {
             match pm.encode_png() {
                 Ok(bytes) => match std::fs::write(&path, bytes) {
                     Ok(_) => {
-                        self.status_msg = format!("PNG 1920x1080: {}", path.display());
+                        self.status_msg = format!("PNG {w}x{h}: {}", path.display());
                     }
                     Err(e) => {
                         self.status_msg = format!("Write error: {e}");
@@ -441,10 +575,11 @@ impl Mee6PlannerApp {
         let Some(pm) = self.render_full_export_pixmap() else {
             return;
         };
+        let (w, h) = self.export_format.dimensions();
         let rgba = pixmap_to_straight_rgba(&pm);
         let img_data = arboard::ImageData {
-            width: CANVAS_W as usize,
-            height: CANVAS_H as usize,
+            width: w as usize,
+            height: h as usize,
             bytes: Cow::Owned(rgba),
         };
         match arboard::Clipboard::new().and_then(|mut cb| cb.set_image(img_data)) {
@@ -456,12 +591,122 @@ impl Mee6PlannerApp {
             }
         }
     }
+
+    fn copy_discord_markdown(&mut self) {
+        let md = build_discord_markdown(&self.cached_plan, self.lang);
+        match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(md)) {
+            Ok(_) => {
+                self.status_msg = self.lang.ui_copied_md_ok().into();
+            }
+            Err(e) => {
+                self.status_msg = format!("Clipboard error: {e}");
+            }
+        }
+    }
+
+    /// Compact Always-On-Top Mini-Timer overlay UI.
+    fn render_mini_timer_ui(&mut self, ctx: &egui::Context, pal: AppPalette) {
+        egui::CentralPanel::default()
+            .frame(Frame::none().fill(pal.sidebar).inner_margin(Margin::same(12.0)))
+            .show(ctx, |ui| {
+                let secs = self.reminder_remaining_secs.ceil().clamp(0.0, 60.0) as u32;
+                let mins = secs / 60;
+                let rem_s = secs % 60;
+                let progress = (1.0 - (self.reminder_remaining_secs / 60.0)).clamp(0.0, 1.0);
+                let flashing = self
+                    .reminder_flash_until
+                    .is_some_and(|until| Instant::now() < until);
+
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{mins:02}:{rem_s:02}"))
+                            .size(28.0)
+                            .strong()
+                            .color(if flashing {
+                                pal.green
+                            } else if self.reminder_running {
+                                pal.accent
+                            } else {
+                                pal.text_primary
+                            }),
+                    );
+                    ui.add_space(4.0);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "{} {} • #{}",
+                                self.lang.level_word(),
+                                self.current_level,
+                                self.reminder_cycles
+                            ))
+                            .size(11.0)
+                            .strong()
+                            .color(pal.text_secondary),
+                        );
+                        ui.horizontal(|ui| {
+                            let toggle_lbl = if self.reminder_running {
+                                self.lang.ui_btn_pause()
+                            } else {
+                                self.lang.ui_btn_start()
+                            };
+                            let toggle_btn = egui::Button::new(
+                                RichText::new(toggle_lbl)
+                                    .size(11.0)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            )
+                            .fill(if self.reminder_running { pal.red } else { pal.accent })
+                            .rounding(Rounding::same(7.0))
+                            .min_size(Vec2::new(56.0, 24.0));
+                            if ui.add(toggle_btn).clicked() {
+                                self.reminder_running = !self.reminder_running;
+                                self.reminder_last_tick = if self.reminder_running {
+                                    Some(Instant::now())
+                                } else {
+                                    None
+                                };
+                            }
+                            if subtle_button(ui, pal, "+1 msg").clicked() {
+                                self.add_xp_message(20);
+                            }
+                            if subtle_button(ui, pal, self.lang.ui_btn_expand()).clicked() {
+                                self.toggle_mini_timer(ctx, false);
+                            }
+                        });
+                    });
+                });
+
+                ui.add_space(8.0);
+                let (bar_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 7.0), egui::Sense::hover());
+                ui.painter().rect_filled(bar_rect, Rounding::same(3.5), pal.track);
+                let mut fill_rect = bar_rect;
+                fill_rect.set_width((bar_rect.width() * progress).max(0.0));
+                if fill_rect.width() >= 2.0 {
+                    ui.painter().rect_filled(
+                        fill_rect,
+                        Rounding::same(3.5),
+                        if flashing { pal.green } else { pal.accent },
+                    );
+                }
+            });
+    }
 }
 
 impl eframe::App for Mee6PlannerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_ocr(ctx);
+        self.poll_update_check();
         self.tick_reminder(ctx);
+
+        let pal = self.app_theme.palette();
+
+        if self.mini_timer_mode {
+            self.rebuild_if_dirty(ctx);
+            self.persist_if_needed();
+            self.render_mini_timer_ui(ctx, pal);
+            return;
+        }
 
         if self.detect_ctrl_v(ctx) {
             let text_focused = ctx.wants_keyboard_input();
@@ -501,34 +746,49 @@ impl eframe::App for Mee6PlannerApp {
         }
 
         self.rebuild_if_dirty(ctx);
+        self.persist_if_needed();
 
-        let pal = self.app_theme.palette();
         let mode_accent = match self.cached_plan.mode {
             PlanMode::Progression => pal.accent,
             PlanMode::Regression => pal.red,
             PlanMode::Reached => pal.green,
         };
 
-        // ---- Bottom Status Bar ----
+        // ---- Bottom Status Bar (+ clickable GitHub Update badge) ----
         egui::TopBottomPanel::bottom("status_bar")
             .frame(
                 Frame::none()
                     .fill(pal.status_bar)
                     .stroke(Stroke::new(1.0_f32, pal.border))
-                    .inner_margin(Margin::symmetric(16.0, 7.0)),
+                    .inner_margin(Margin::symmetric(16.0, 6.0)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), egui::Sense::hover());
                     ui.painter().circle_filled(dot_rect.center(), 3.5, mode_accent);
                     ui.add_space(4.0);
-                    ui.label(RichText::new(&self.status_msg).size(12.0).color(pal.text_secondary));
+                    ui.label(RichText::new(&self.status_msg).size(11.5).color(pal.text_secondary));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
-                            RichText::new("CALCULADORA-XP/MEE6 by hansuke • v2.2")
-                                .size(11.5)
+                            RichText::new("CALCULADORA-XP/MEE6 by hansuke • v3.0")
+                                .size(11.0)
                                 .color(pal.text_muted),
                         );
+                        if let Some(tag) = &self.available_update {
+                            ui.add_space(8.0);
+                            let upd_btn = egui::Button::new(
+                                RichText::new(self.lang.ui_update_available(tag))
+                                    .size(11.0)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            )
+                            .fill(pal.green)
+                            .rounding(Rounding::same(99.0))
+                            .min_size(Vec2::new(0.0, 20.0));
+                            if ui.add(upd_btn).clicked() {
+                                ctx.open_url(egui::OpenUrl::new_tab(RELEASES_URL));
+                            }
+                        }
                     });
                 });
             });
@@ -536,7 +796,7 @@ impl eframe::App for Mee6PlannerApp {
         // ---- Left Sidebar (Guided 4-step Apple Flow) ----
         egui::SidePanel::left("sidebar")
             .resizable(false)
-            .exact_width(334.0)
+            .exact_width(338.0)
             .frame(
                 Frame::none()
                     .fill(pal.sidebar)
@@ -598,7 +858,7 @@ impl eframe::App for Mee6PlannerApp {
                                 .fill(pal.input)
                                 .stroke(Stroke::new(1.0_f32, pal.border_strong))
                                 .rounding(Rounding::same(10.0))
-                                .min_size(Vec2::new(cols[0].available_width(), 38.0));
+                                .min_size(Vec2::new(cols[0].available_width(), 36.0));
 
                                 if cols[0].add_enabled(!self.ocr_busy, btn_imp).clicked() {
                                     self.import_print_dialog();
@@ -613,7 +873,7 @@ impl eframe::App for Mee6PlannerApp {
                                 .fill(pal.accent)
                                 .stroke(Stroke::NONE)
                                 .rounding(Rounding::same(10.0))
-                                .min_size(Vec2::new(cols[1].available_width(), 38.0));
+                                .min_size(Vec2::new(cols[1].available_width(), 36.0));
 
                                 if cols[1].add_enabled(!self.ocr_busy, btn_paste).clicked() {
                                     self.handle_paste_image(false);
@@ -633,7 +893,7 @@ impl eframe::App for Mee6PlannerApp {
 
                         ui.add_space(10.0);
 
-                        // STEP 2: Profile, Levels & XP (unified & super clear)
+                        // STEP 2: Profile, Levels, XP & Milestones
                         step_card(ui, pal, "2", self.lang.ui_sec_levels(), |ui| {
                             ui.horizontal(|ui| {
                                 if let Some(tex) = &self.avatar_tex {
@@ -667,7 +927,7 @@ impl eframe::App for Mee6PlannerApp {
                                         )
                                         .changed()
                                     {
-                                        self.dirty = true;
+                                        self.mark_changed();
                                     }
                                     ui.add_space(3.0);
                                     ui.horizontal(|ui| {
@@ -682,9 +942,8 @@ impl eframe::App for Mee6PlannerApp {
                                 });
                             });
 
-                            ui.add_space(10.0);
+                            ui.add_space(9.0);
 
-                            // Level Current -> Level Target
                             ui.columns(2, |cols| {
                                 Frame::none()
                                     .fill(pal.input)
@@ -706,7 +965,7 @@ impl eframe::App for Mee6PlannerApp {
                                             )
                                             .changed()
                                         {
-                                            self.dirty = true;
+                                            self.mark_changed();
                                         }
                                     });
 
@@ -730,12 +989,12 @@ impl eframe::App for Mee6PlannerApp {
                                             )
                                             .changed()
                                         {
-                                            self.dirty = true;
+                                            self.mark_changed();
                                         }
                                     });
                             });
 
-                            ui.add_space(9.0);
+                            ui.add_space(8.0);
                             let max_xp = xp_for_level(self.current_level);
                             let lvl_pct = if max_xp > 0 {
                                 (self.current_level_xp as f32 / max_xp as f32).clamp(0.0, 1.0)
@@ -769,7 +1028,7 @@ impl eframe::App for Mee6PlannerApp {
                                 )
                                 .changed()
                             {
-                                self.dirty = true;
+                                self.mark_changed();
                             }
 
                             ui.add_space(5.0);
@@ -784,111 +1043,247 @@ impl eframe::App for Mee6PlannerApp {
                                 ui.painter().rect_filled(fill_rect, Rounding::same(3.0), mode_accent);
                             }
 
-                            ui.add_space(3.0);
-                            ui.label(
-                                RichText::new(self.lang.ui_max_level_xp(
-                                    self.current_level,
-                                    &self.lang.format_number(max_xp),
-                                ))
-                                .size(11.0)
-                                .color(pal.text_muted),
-                            );
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(self.lang.ui_max_level_xp(
+                                        self.current_level,
+                                        &self.lang.format_number(max_xp),
+                                    ))
+                                    .size(10.5)
+                                    .color(pal.text_muted),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let ms_toggle = if self.show_milestones {
+                                        "▾"
+                                    } else {
+                                        "▸"
+                                    };
+                                    if subtle_button(
+                                        ui,
+                                        pal,
+                                        &format!("{ms_toggle} {}", self.milestones.len()),
+                                    )
+                                    .on_hover_text(self.lang.ui_lbl_milestones())
+                                    .clicked()
+                                    {
+                                        self.show_milestones = !self.show_milestones;
+                                    }
+                                });
+                            });
+
+                            // Collapsible Server Roles / Milestones
+                            if self.show_milestones {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    RichText::new(self.lang.ui_lbl_milestones())
+                                        .size(11.0)
+                                        .strong()
+                                        .color(pal.text_secondary),
+                                );
+                                ui.add_space(3.0);
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::DragValue::new(&mut self.new_ms_level)
+                                            .range(1..=999)
+                                            .prefix("Nv "),
+                                    );
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.new_ms_name)
+                                            .desired_width(135.0)
+                                            .hint_text("Ex: Ouro"),
+                                    );
+                                    if subtle_button(ui, pal, "+").clicked()
+                                        && !self.new_ms_name.trim().is_empty()
+                                        && self.milestones.len() < 6
+                                    {
+                                        self.milestones.push(Milestone {
+                                            level: self.new_ms_level,
+                                            name: self.new_ms_name.trim().to_string(),
+                                        });
+                                        self.milestones.sort_by_key(|m| m.level);
+                                        self.new_ms_name.clear();
+                                        self.mark_changed();
+                                    }
+                                });
+
+                                let mut remove_idx: Option<usize> = None;
+                                for (idx, ms) in self.milestones.iter().enumerate() {
+                                    ui.add_space(2.0);
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(format!("Nv {} • {}", ms.level, ms.name))
+                                                .size(11.0)
+                                                .color(pal.text_primary),
+                                        );
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            if subtle_button(ui, pal, "×").clicked() {
+                                                remove_idx = Some(idx);
+                                            }
+                                        });
+                                    });
+                                }
+                                if let Some(idx) = remove_idx {
+                                    self.milestones.remove(idx);
+                                    self.mark_changed();
+                                }
+                            }
                         });
 
                         ui.add_space(10.0);
 
-                        // STEP 3: Optional Deadline
+                        // STEP 3: Deadline / Predicted Date (3-way mode: Free | Date | Hours/Day)
                         step_card(ui, pal, "3", self.lang.ui_sec_deadline(), |ui| {
-                            if ui
-                                .checkbox(
-                                    &mut self.has_deadline,
-                                    RichText::new(self.lang.ui_chk_deadline())
-                                        .size(12.5)
-                                        .color(pal.text_primary),
-                                )
-                                .changed()
-                            {
-                                self.dirty = true;
-                            }
+                            ui.columns(3, |cols| {
+                                let modes = [
+                                    (ScheduleTab::Free, self.lang.ui_mode_free()),
+                                    (ScheduleTab::TargetDate, self.lang.ui_mode_deadline()),
+                                    (ScheduleTab::DailyHours, self.lang.ui_mode_daily_hours()),
+                                ];
+                                for (idx, (m, lbl)) in modes.iter().enumerate() {
+                                    let active = self.schedule_tab == *m;
+                                    let btn = egui::Button::new(
+                                        RichText::new(*lbl)
+                                            .size(11.0)
+                                            .strong()
+                                            .color(if active {
+                                                Color32::WHITE
+                                            } else {
+                                                pal.text_primary
+                                            }),
+                                    )
+                                    .fill(if active { pal.accent } else { pal.input })
+                                    .stroke(if active {
+                                        Stroke::NONE
+                                    } else {
+                                        Stroke::new(1.0_f32, pal.border)
+                                    })
+                                    .rounding(Rounding::same(8.0))
+                                    .min_size(Vec2::new(cols[idx].available_width(), 28.0));
+                                    if cols[idx].add(btn).clicked() && !active {
+                                        self.schedule_tab = *m;
+                                        self.dirty = true;
+                                    }
+                                }
+                            });
 
-                            if self.has_deadline {
-                                ui.add_space(8.0);
-                                ui.horizontal(|ui| {
-                                    let max_d = days_in_month(self.dl_year, self.dl_month);
-                                    if ui
-                                        .add(
-                                            egui::DragValue::new(&mut self.dl_day)
-                                                .range(1..=max_d)
-                                                .prefix(self.lang.ui_prefix_day()),
-                                        )
-                                        .changed()
-                                    {
-                                        self.dirty = true;
-                                    }
-                                    if ui
-                                        .add(
-                                            egui::DragValue::new(&mut self.dl_month)
-                                                .range(1..=12)
-                                                .prefix(self.lang.ui_prefix_month()),
-                                        )
-                                        .changed()
-                                    {
-                                        self.dirty = true;
-                                    }
-                                    if ui
-                                        .add(
-                                            egui::DragValue::new(&mut self.dl_year)
-                                                .range(2024..=2040),
-                                        )
-                                        .changed()
-                                    {
-                                        self.dirty = true;
-                                    }
-                                });
-                                ui.add_space(5.0);
-                                ui.horizontal(|ui| {
-                                    if ui
-                                        .add(
-                                            egui::DragValue::new(&mut self.dl_hour)
-                                                .range(0..=23)
-                                                .suffix(" h"),
-                                        )
-                                        .changed()
-                                    {
-                                        self.dirty = true;
-                                    }
-                                    ui.label(RichText::new(":").color(pal.text_muted));
-                                    if ui
-                                        .add(
-                                            egui::DragValue::new(&mut self.dl_minute)
-                                                .range(0..=59)
-                                                .suffix(" min"),
-                                        )
-                                        .changed()
-                                    {
-                                        self.dirty = true;
-                                    }
-                                });
-                                ui.add_space(6.0);
-                                ui.horizontal(|ui| {
-                                    for (lbl, days) in [("+3d", 3), ("+7d", 7), ("+15d", 15), ("+30d", 30)] {
-                                        if subtle_button(ui, pal, lbl).clicked() {
-                                            let dt = Local::now().naive_local() + Duration::days(days);
-                                            self.dl_day = dt.day();
-                                            self.dl_month = dt.month();
-                                            self.dl_year = dt.year();
-                                            self.dl_hour = 23;
-                                            self.dl_minute = 50;
+                            match self.schedule_tab {
+                                ScheduleTab::Free => {}
+                                ScheduleTab::TargetDate => {
+                                    ui.add_space(8.0);
+                                    ui.horizontal(|ui| {
+                                        let max_d = days_in_month(self.dl_year, self.dl_month);
+                                        if ui
+                                            .add(
+                                                egui::DragValue::new(&mut self.dl_day)
+                                                    .range(1..=max_d)
+                                                    .prefix(self.lang.ui_prefix_day()),
+                                            )
+                                            .changed()
+                                        {
                                             self.dirty = true;
                                         }
-                                    }
-                                });
+                                        if ui
+                                            .add(
+                                                egui::DragValue::new(&mut self.dl_month)
+                                                    .range(1..=12)
+                                                    .prefix(self.lang.ui_prefix_month()),
+                                            )
+                                            .changed()
+                                        {
+                                            self.dirty = true;
+                                        }
+                                        if ui
+                                            .add(
+                                                egui::DragValue::new(&mut self.dl_year)
+                                                    .range(2024..=2040),
+                                            )
+                                            .changed()
+                                        {
+                                            self.dirty = true;
+                                        }
+                                    });
+                                    ui.add_space(5.0);
+                                    ui.horizontal(|ui| {
+                                        if ui
+                                            .add(
+                                                egui::DragValue::new(&mut self.dl_hour)
+                                                    .range(0..=23)
+                                                    .suffix(" h"),
+                                            )
+                                            .changed()
+                                        {
+                                            self.dirty = true;
+                                        }
+                                        ui.label(RichText::new(":").color(pal.text_muted));
+                                        if ui
+                                            .add(
+                                                egui::DragValue::new(&mut self.dl_minute)
+                                                    .range(0..=59)
+                                                    .suffix(" min"),
+                                            )
+                                            .changed()
+                                        {
+                                            self.dirty = true;
+                                        }
+                                    });
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        for (lbl, days) in [("+3d", 3), ("+7d", 7), ("+15d", 15), ("+30d", 30)] {
+                                            if subtle_button(ui, pal, lbl).clicked() {
+                                                let dt = Local::now().naive_local() + Duration::days(days);
+                                                self.dl_day = dt.day();
+                                                self.dl_month = dt.month();
+                                                self.dl_year = dt.year();
+                                                self.dl_hour = 23;
+                                                self.dl_minute = 50;
+                                                self.dirty = true;
+                                            }
+                                        }
+                                    });
+                                }
+                                ScheduleTab::DailyHours => {
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        RichText::new(self.lang.ui_lbl_daily_hours())
+                                            .size(11.0)
+                                            .color(pal.text_secondary),
+                                    );
+                                    ui.add_space(3.0);
+                                    ui.horizontal(|ui| {
+                                        if ui
+                                            .add(
+                                                egui::DragValue::new(&mut self.daily_hours)
+                                                    .range(0.25..=24.0)
+                                                    .speed(0.1)
+                                                    .max_decimals(2)
+                                                    .suffix(" h/dia"),
+                                            )
+                                            .changed()
+                                        {
+                                            self.mark_changed();
+                                        }
+                                        for (lbl, hrs) in [("1h", 1.0), ("2h", 2.0), ("3h", 3.0), ("5h", 5.0)] {
+                                            if subtle_button(ui, pal, lbl).clicked() {
+                                                self.daily_hours = hrs;
+                                                self.mark_changed();
+                                            }
+                                        }
+                                    });
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        RichText::new(&self.cached_plan.subtitle_text)
+                                            .size(11.0)
+                                            .strong()
+                                            .color(pal.accent),
+                                    );
+                                }
                             }
                         });
 
                         ui.add_space(10.0);
 
-                        // STEP 4: 1-Minute MEE6 Cooldown Message Reminder
+                        // STEP 4: 1-Minute MEE6 Cooldown Reminder + Auto XP + Mini-Timer
                         step_card(ui, pal, "4", self.lang.ui_sec_reminder(), |ui| {
                             let secs = self.reminder_remaining_secs.ceil().clamp(0.0, 60.0) as u32;
                             let mins = secs / 60;
@@ -907,6 +1302,10 @@ impl eframe::App for Mee6PlannerApp {
                                         }),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if subtle_button(ui, pal, self.lang.ui_btn_mini_timer()).clicked() {
+                                        self.toggle_mini_timer(ctx, true);
+                                    }
+                                    ui.add_space(3.0);
                                     if subtle_button(ui, pal, self.lang.ui_btn_reset()).clicked() {
                                         self.reminder_remaining_secs = 60.0;
                                         self.reminder_last_tick = if self.reminder_running {
@@ -915,7 +1314,7 @@ impl eframe::App for Mee6PlannerApp {
                                             None
                                         };
                                     }
-                                    ui.add_space(4.0);
+                                    ui.add_space(3.0);
                                     let toggle_lbl = if self.reminder_running {
                                         self.lang.ui_btn_pause()
                                     } else {
@@ -933,7 +1332,7 @@ impl eframe::App for Mee6PlannerApp {
                                         pal.accent
                                     })
                                     .rounding(Rounding::same(8.0))
-                                    .min_size(Vec2::new(62.0, 26.0));
+                                    .min_size(Vec2::new(56.0, 26.0));
                                     if ui.add(toggle_btn).clicked() {
                                         self.reminder_running = !self.reminder_running;
                                         self.reminder_last_tick = if self.reminder_running {
@@ -959,12 +1358,37 @@ impl eframe::App for Mee6PlannerApp {
 
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
-                                ui.checkbox(
-                                    &mut self.reminder_sound,
-                                    RichText::new(self.lang.ui_chk_sound())
-                                        .size(11.5)
-                                        .color(pal.text_secondary),
-                                );
+                                if ui
+                                    .checkbox(
+                                        &mut self.auto_add_xp,
+                                        RichText::new(self.lang.ui_chk_auto_xp())
+                                            .size(11.0)
+                                            .color(pal.text_secondary),
+                                    )
+                                    .changed()
+                                {
+                                    self.config_dirty = true;
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if subtle_button(ui, pal, "+1 msg").clicked() {
+                                        self.add_xp_message(20);
+                                    }
+                                });
+                            });
+
+                            ui.add_space(3.0);
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .checkbox(
+                                        &mut self.reminder_sound,
+                                        RichText::new(self.lang.ui_chk_sound())
+                                            .size(11.0)
+                                            .color(pal.text_secondary),
+                                    )
+                                    .changed()
+                                {
+                                    self.config_dirty = true;
+                                }
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if subtle_button(ui, pal, self.lang.ui_btn_test_sound()).clicked() {
                                         play_alert_sound(self.alert_sound);
@@ -976,13 +1400,13 @@ impl eframe::App for Mee6PlannerApp {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(self.alert_sound.label(self.lang))
-                                        .size(11.0)
+                                        .size(10.5)
                                         .color(pal.accent),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(
                                         RichText::new(self.lang.ui_reminder_cycles(self.reminder_cycles))
-                                            .size(11.0)
+                                            .size(10.5)
                                             .color(pal.text_muted),
                                     );
                                 });
@@ -1001,8 +1425,8 @@ impl eframe::App for Mee6PlannerApp {
             )
             .show(ctx, |ui| {
                 let avail_w = ui.available_width();
-                let show_avg_pill = avail_w >= 650.0;
-                let compact_buttons = avail_w < 560.0;
+                let show_avg_pill = avail_w >= 760.0;
+                let compact_buttons = avail_w < 640.0;
 
                 let (badge_txt, badge_fg, badge_bg) = match self.cached_plan.mode {
                     PlanMode::Progression => (
@@ -1033,7 +1457,14 @@ impl eframe::App for Mee6PlannerApp {
                         Lang::Es => "Guardar PNG",
                     }
                 } else {
-                    self.lang.ui_btn_save()
+                    match self.export_format {
+                        ExportFormat::Wide16x9 => self.lang.ui_btn_save(),
+                        ExportFormat::Square1x1 => match self.lang {
+                            Lang::Pt => "Salvar PNG (1:1)",
+                            Lang::En => "Save PNG (1:1)",
+                            Lang::Es => "Guardar PNG (1:1)",
+                        },
+                    }
                 };
                 let copy_label = if compact_buttons {
                     match self.lang {
@@ -1043,6 +1474,11 @@ impl eframe::App for Mee6PlannerApp {
                     }
                 } else {
                     self.lang.ui_btn_copy()
+                };
+                let md_label = if compact_buttons {
+                    "MD"
+                } else {
+                    self.lang.ui_btn_copy_md()
                 };
 
                 ui.horizontal(|ui| {
@@ -1073,41 +1509,56 @@ impl eframe::App for Mee6PlannerApp {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let save_btn = egui::Button::new(
                             RichText::new(save_label)
-                                .size(12.5)
+                                .size(12.0)
                                 .strong()
                                 .color(Color32::WHITE),
                         )
                         .fill(pal.accent)
                         .rounding(Rounding::same(10.0))
-                        .min_size(Vec2::new(if compact_buttons { 98.0 } else { 164.0 }, 34.0));
+                        .min_size(Vec2::new(if compact_buttons { 92.0 } else { 150.0 }, 34.0));
                         if ui.add(save_btn).clicked() {
                             self.save_png_dialog();
                         }
 
-                        ui.add_space(6.0);
+                        ui.add_space(5.0);
 
                         let copy_btn = egui::Button::new(
                             RichText::new(copy_label)
-                                .size(12.5)
+                                .size(12.0)
                                 .strong()
                                 .color(pal.text_primary),
                         )
                         .fill(pal.input)
                         .stroke(Stroke::new(1.0_f32, pal.border_strong))
                         .rounding(Rounding::same(10.0))
-                        .min_size(Vec2::new(if compact_buttons { 74.0 } else { 112.0 }, 34.0));
+                        .min_size(Vec2::new(if compact_buttons { 64.0 } else { 104.0 }, 34.0));
                         if ui.add(copy_btn).clicked() {
                             self.copy_image_to_clipboard();
+                        }
+
+                        ui.add_space(5.0);
+
+                        let md_btn = egui::Button::new(
+                            RichText::new(md_label)
+                                .size(12.0)
+                                .strong()
+                                .color(pal.text_primary),
+                        )
+                        .fill(pal.input)
+                        .stroke(Stroke::new(1.0_f32, pal.border_strong))
+                        .rounding(Rounding::same(10.0))
+                        .min_size(Vec2::new(if compact_buttons { 42.0 } else { 96.0 }, 34.0));
+                        if ui.add(md_btn).on_hover_text(self.lang.ui_btn_copy_md()).clicked() {
+                            self.copy_discord_markdown();
                         }
                     });
                 });
             });
 
-        // ---- Central Live 16:9 Preview Stage ----
+        // ---- Central Live Preview Stage (adapts to 16:9 or 1:1) ----
         egui::CentralPanel::default()
             .frame(Frame::none().fill(pal.studio).inner_margin(Margin::same(16.0)))
             .show(ctx, |ui| {
-                // Flash reminder banner for 5 seconds when 60s timer triggers
                 if let Some(until) = self.reminder_flash_until {
                     if Instant::now() < until {
                         Frame::none()
@@ -1116,14 +1567,12 @@ impl eframe::App for Mee6PlannerApp {
                             .inner_margin(Margin::symmetric(16.0, 9.0))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(self.lang.ui_reminder_alert(self.reminder_cycles))
-                                            .size(13.0)
-                                            .strong()
-                                            .color(Color32::WHITE),
-                                    );
-                                });
+                                ui.label(
+                                    RichText::new(self.lang.ui_reminder_alert(self.reminder_cycles))
+                                        .size(13.0)
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                );
                             });
                         ui.add_space(10.0);
                     } else {
@@ -1138,10 +1587,11 @@ impl eframe::App for Mee6PlannerApp {
                     .inner_margin(Margin::same(14.0))
                     .show(ui, |ui| {
                         ui.vertical(|ui| {
+                            let (ew, eh) = self.export_format.dimensions();
                             let avail = ui.available_size();
                             let footer_h = 24.0;
                             let img_avail_h = (avail.y - footer_h).max(100.0);
-                            let aspect = CANVAS_W as f32 / CANVAS_H as f32;
+                            let aspect = ew as f32 / eh as f32;
                             let mut draw_w = avail.x;
                             let mut draw_h = draw_w / aspect;
                             if draw_h > img_avail_h {
@@ -1177,7 +1627,7 @@ impl eframe::App for Mee6PlannerApp {
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(
-                                        RichText::new("1920 × 1080 px • 16:9 PNG")
+                                        RichText::new(format!("{ew} × {eh} px • PNG"))
                                             .size(11.5)
                                             .color(pal.text_muted),
                                     );
@@ -1222,8 +1672,8 @@ impl eframe::App for Mee6PlannerApp {
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .default_width(420.0)
-                .max_width(420.0)
+                .default_width(430.0)
+                .max_width(430.0)
                 .frame(
                     Frame::none()
                         .fill(pal.card)
@@ -1233,7 +1683,7 @@ impl eframe::App for Mee6PlannerApp {
                 )
                 .show(ctx, |ui| {
                     egui::ScrollArea::vertical()
-                        .max_height(500.0)
+                        .max_height(510.0)
                         .show(ui, |ui| {
                             // 1. Language
                             ui.label(
@@ -1272,14 +1722,52 @@ impl eframe::App for Mee6PlannerApp {
                                     if cols[idx].add(btn).clicked() && !active {
                                         self.lang = *option;
                                         self.status_msg = self.lang.ui_ready_status().into();
-                                        self.dirty = true;
+                                        self.mark_changed();
                                     }
                                 }
                             });
 
-                            ui.add_space(14.0);
+                            ui.add_space(13.0);
 
-                            // 2. Chart Layout
+                            // 2. Export Format (16:9 vs 1:1 Square)
+                            ui.label(
+                                RichText::new(self.lang.ui_lbl_export_format())
+                                    .size(12.0)
+                                    .strong()
+                                    .color(pal.text_secondary),
+                            );
+                            ui.add_space(5.0);
+                            ui.columns(2, |cols| {
+                                for (idx, fmt) in ExportFormat::ALL.iter().enumerate() {
+                                    let active = self.export_format == *fmt;
+                                    let btn = egui::Button::new(
+                                        RichText::new(fmt.label())
+                                            .size(11.5)
+                                            .strong()
+                                            .color(if active {
+                                                Color32::WHITE
+                                            } else {
+                                                pal.text_primary
+                                            }),
+                                    )
+                                    .fill(if active { pal.accent } else { pal.input })
+                                    .stroke(if active {
+                                        Stroke::NONE
+                                    } else {
+                                        Stroke::new(1.0_f32, pal.border)
+                                    })
+                                    .rounding(Rounding::same(9.0))
+                                    .min_size(Vec2::new(cols[idx].available_width(), 30.0));
+                                    if cols[idx].add(btn).clicked() && !active {
+                                        self.export_format = *fmt;
+                                        self.mark_changed();
+                                    }
+                                }
+                            });
+
+                            ui.add_space(13.0);
+
+                            // 3. Chart Layout (for 16:9)
                             ui.label(
                                 RichText::new(self.lang.ui_lbl_chart_layout())
                                     .size(12.0)
@@ -1307,17 +1795,17 @@ impl eframe::App for Mee6PlannerApp {
                                         Stroke::new(1.0_f32, pal.border)
                                     })
                                     .rounding(Rounding::same(9.0))
-                                    .min_size(Vec2::new(cols[idx].available_width(), 32.0));
+                                    .min_size(Vec2::new(cols[idx].available_width(), 30.0));
                                     if cols[idx].add(btn).clicked() && !active {
                                         self.chart_layout = *layout;
-                                        self.dirty = true;
+                                        self.mark_changed();
                                     }
                                 }
                             });
 
-                            ui.add_space(14.0);
+                            ui.add_space(13.0);
 
-                            // 3. Themes (App + optional separate PNG)
+                            // 4. Themes
                             ui.label(
                                 RichText::new(self.lang.ui_lbl_app_theme())
                                     .size(12.0)
@@ -1343,8 +1831,8 @@ impl eframe::App for Mee6PlannerApp {
                                         apply_app_theme(ctx, self.app_theme);
                                         if !self.separate_png_theme {
                                             self.chart_theme = self.app_theme.matching_chart_theme();
-                                            self.dirty = true;
                                         }
+                                        self.mark_changed();
                                     }
                                     if idx < 4 {
                                         cols[col].add_space(5.0);
@@ -1365,7 +1853,7 @@ impl eframe::App for Mee6PlannerApp {
                                 if !self.separate_png_theme {
                                     self.chart_theme = self.app_theme.matching_chart_theme();
                                 }
-                                self.dirty = true;
+                                self.mark_changed();
                             }
 
                             if self.separate_png_theme {
@@ -1385,7 +1873,7 @@ impl eframe::App for Mee6PlannerApp {
                                             && !active
                                         {
                                             self.chart_theme = *theme;
-                                            self.dirty = true;
+                                            self.mark_changed();
                                         }
                                         if idx < 4 {
                                             cols[col].add_space(5.0);
@@ -1394,9 +1882,9 @@ impl eframe::App for Mee6PlannerApp {
                                 });
                             }
 
-                            ui.add_space(14.0);
+                            ui.add_space(13.0);
 
-                            // 4. Alert Sound Selector + Test button
+                            // 5. Alert Sound Selector
                             ui.label(
                                 RichText::new(self.lang.ui_lbl_alert_sound())
                                     .size(12.0)
@@ -1427,6 +1915,7 @@ impl eframe::App for Mee6PlannerApp {
                                     .min_size(Vec2::new(ui.available_width() - 68.0, 28.0));
                                     if ui.add(btn).clicked() {
                                         self.alert_sound = snd;
+                                        self.config_dirty = true;
                                         play_alert_sound(snd);
                                     }
                                     if subtle_button(ui, pal, self.lang.ui_btn_test_sound()).clicked() {
@@ -1458,7 +1947,6 @@ impl eframe::App for Mee6PlannerApp {
     }
 }
 
-/// Crisp vector-drawn gear icon button (never depends on Unicode symbol fonts).
 fn gear_icon_button(ui: &mut egui::Ui, pal: AppPalette, active: bool) -> egui::Response {
     let size = Vec2::splat(30.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -1479,14 +1967,12 @@ fn gear_icon_button(ui: &mut egui::Ui, pal: AppPalette, active: bool) -> egui::R
     let c = rect.center();
     let fg = if active { Color32::WHITE } else { pal.text_primary };
 
-    // Draw 8 crisp gear teeth
     for i in 0..8 {
         let ang = (i as f32) * std::f32::consts::FRAC_PI_4;
         let p1 = egui::pos2(c.x + ang.cos() * 5.8, c.y + ang.sin() * 5.8);
         let p2 = egui::pos2(c.x + ang.cos() * 9.0, c.y + ang.sin() * 9.0);
         ui.painter().line_segment([p1, p2], Stroke::new(2.3_f32, fg));
     }
-    // Outer ring + inner hub
     ui.painter().circle_stroke(c, 5.5, Stroke::new(2.0_f32, fg));
     ui.painter().circle_filled(c, 2.3, bg);
 

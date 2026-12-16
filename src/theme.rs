@@ -6,6 +6,30 @@ use eframe::egui::Color32;
 use crate::i18n::Lang;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    Wide16x9,
+    Square1x1,
+}
+
+impl ExportFormat {
+    pub const ALL: [ExportFormat; 2] = [ExportFormat::Wide16x9, ExportFormat::Square1x1];
+
+    pub fn dimensions(self) -> (u32, u32) {
+        match self {
+            ExportFormat::Wide16x9 => (1920, 1080),
+            ExportFormat::Square1x1 => (1080, 1080),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ExportFormat::Wide16x9 => "16:9 (1920×1080)",
+            ExportFormat::Square1x1 => "1:1 (1080×1080)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChartLayout {
     /// Fusion of Apple Fitness Rings + Keynote Giant Typography
     UltraRings,

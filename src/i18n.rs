@@ -781,4 +781,133 @@ impl Lang {
             Lang::Es => "Cerrar",
         }
     }
+
+    // ---- v3.0 Features (Mini-Timer, Auto XP, Hours/Day, Milestones, Discord MD, Square, Updates) ----
+    pub fn ui_mode_free(self) -> &'static str {
+        match self {
+            Lang::Pt => "Livre",
+            Lang::En => "Free",
+            Lang::Es => "Libre",
+        }
+    }
+
+    pub fn ui_mode_deadline(self) -> &'static str {
+        match self {
+            Lang::Pt => "Data",
+            Lang::En => "Date",
+            Lang::Es => "Fecha",
+        }
+    }
+
+    pub fn ui_mode_daily_hours(self) -> &'static str {
+        match self {
+            Lang::Pt => "Horas/Dia",
+            Lang::En => "Hrs/Day",
+            Lang::Es => "Hrs/Día",
+        }
+    }
+
+    pub fn predicted_date_subtitle(
+        self,
+        day: u32,
+        month: u32,
+        year: i32,
+        days_needed: u32,
+        hours_str: &str,
+    ) -> String {
+        match self {
+            Lang::Pt => {
+                let w = if days_needed == 1 { "dia" } else { "dias" };
+                format!("Previsão: {day:02}/{month:02}/{year} • {days_needed} {w} ({hours_str}/dia)")
+            }
+            Lang::En => {
+                let w = if days_needed == 1 { "day" } else { "days" };
+                format!("ETA: {month:02}/{day:02}/{year} • {days_needed} {w} ({hours_str}/day)")
+            }
+            Lang::Es => {
+                let w = if days_needed == 1 { "día" } else { "días" };
+                format!("Estimado: {day:02}/{month:02}/{year} • {days_needed} {w} ({hours_str}/día)")
+            }
+        }
+    }
+
+    pub fn ui_lbl_daily_hours(self) -> &'static str {
+        match self {
+            Lang::Pt => "Horas disponíveis por dia",
+            Lang::En => "Available hours per day",
+            Lang::Es => "Horas disponibles por día",
+        }
+    }
+
+    pub fn ui_lbl_milestones(self) -> &'static str {
+        match self {
+            Lang::Pt => "Cargos / Marcos intermediários",
+            Lang::En => "Server Roles / Milestones",
+            Lang::Es => "Roles / Metas intermedias",
+        }
+    }
+
+    pub fn ui_next_milestone_label(self, name: &str, lvl: u32, xp_left: &str) -> String {
+        match self {
+            Lang::Pt => format!("Próximo marco: {name} (Nv {lvl}) • faltam {xp_left} XP"),
+            Lang::En => format!("Next milestone: {name} (Lvl {lvl}) • {xp_left} XP left"),
+            Lang::Es => format!("Próxima meta: {name} (Nv {lvl}) • faltan {xp_left} XP"),
+        }
+    }
+
+    pub fn ui_chk_auto_xp(self) -> &'static str {
+        match self {
+            Lang::Pt => "Auto +20 XP a cada ciclo",
+            Lang::En => "Auto +20 XP each cycle",
+            Lang::Es => "Auto +20 XP cada ciclo",
+        }
+    }
+
+    pub fn ui_btn_mini_timer(self) -> &'static str {
+        match self {
+            Lang::Pt => "Mini-Timer",
+            Lang::En => "Mini-Timer",
+            Lang::Es => "Mini-Timer",
+        }
+    }
+
+    pub fn ui_btn_expand(self) -> &'static str {
+        match self {
+            Lang::Pt => "Expandir",
+            Lang::En => "Expand",
+            Lang::Es => "Expandir",
+        }
+    }
+
+    pub fn ui_btn_copy_md(self) -> &'static str {
+        match self {
+            Lang::Pt => "Texto Discord",
+            Lang::En => "Discord Text",
+            Lang::Es => "Texto Discord",
+        }
+    }
+
+    pub fn ui_copied_md_ok(self) -> &'static str {
+        match self {
+            Lang::Pt => "Resumo formatado copiado! Cole direto no chat do Discord (Ctrl+V).",
+            Lang::En => "Discord Markdown summary copied! Paste directly in chat (Ctrl+V).",
+            Lang::Es => "¡Resumen formateado copiado! Pégalo directo en Discord (Ctrl+V).",
+        }
+    }
+
+    pub fn ui_lbl_export_format(self) -> &'static str {
+        match self {
+            Lang::Pt => "Formato da imagem (PNG)",
+            Lang::En => "Image format (PNG)",
+            Lang::Es => "Formato de imagen (PNG)",
+        }
+    }
+
+    pub fn ui_update_available(self, tag: &str) -> String {
+        match self {
+            Lang::Pt => format!("Nova versão {tag} disponível!"),
+            Lang::En => format!("New version {tag} available!"),
+            Lang::Es => format!("¡Nueva versión {tag} disponible!"),
+        }
+    }
 }
