@@ -31,11 +31,20 @@ Acompanhe o progresso na aba **Servidor** ou clique em **Cancelar**. Se sua cont
 
 ## Como usar
 
-- **Ao vivo** mostra avatar, posição, XP e progresso. Copie o resumo para o Discord ou ligue o lembrete de um minuto.
+- **Ao vivo** mostra avatar, posição, XP e progresso. Copie o resumo para o Discord ou ligue o lembrete de mensagens.
 - **Previsões** compara cenários de 15, 20 e 25 XP por mensagem. Estime o tempo total, as horas por dia ou o prazo.
 - **Ajustes** reúne oito temas, formatos, animações, sons e opções de inicialização com o Windows.
 - **Posição livre** permite arrastar a cápsula ou a barra superior da ilha aberta. A posição fica salva no monitor principal.
 - **Painel completo** abre pela seta no topo. Use a roda do mouse para alternar abas no modo compacto.
+
+### Lembrete de mensagens
+
+Abra **Ajustes → Lembrete** para escolher o modo. A escolha fica salva. Mudar de modo interrompe o ciclo atual.
+
+- **Automático** (padrão) — Clique em **▶ 01:10** na aba Ao vivo. O timer reinicia a cada 70 segundos.
+- **Confirmado** — Após enviar uma mensagem no Discord, clique em **Enviei mensagem** no centro da ilha recolhida ou em **Ao vivo** para iniciar 60 segundos. Quando o tempo acabar, o botão fica verde e aguarda sua próxima confirmação. O aplicativo não lê suas mensagens.
+
+Nos últimos 10 segundos o timer pulsa em amarelo. Ao terminar, o alerta toca uma vez se o som estiver habilitado. Clique na contagem para pausar ou retomar. Para expandir a ilha, clique fora do timer. O lembrete não confirma se o MEE6 concedeu XP.
 
 ### Limite de consultas (HTTP 429)
 

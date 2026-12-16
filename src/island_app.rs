@@ -28,10 +28,103 @@ use crate::startup;
 use crate::update_check;
 
 pub const CANVAS_W: f32 = 540.0;
-pub const CANVAS_H: f32 = 380.0;
+pub const CANVAS_H: f32 = 400.0;
 const STUDIO_W: f32 = 960.0;
-const STUDIO_H: f32 = 570.0;
-const COOLDOWN_SECS: f32 = 60.0;
+const STUDIO_H: f32 = 600.0;
+const CONFIRMED_INTERVAL: StdDuration = StdDuration::from_secs(60);
+const AUTO_INTERVAL: StdDuration = StdDuration::from_secs(70);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Reminder {
+    Idle,
+    Running(StdDuration),
+    Paused(StdDuration),
+    Waiting,
+}
+
+impl Reminder {
+    fn click(self, confirmed: bool) -> Self {
+        match self {
+            Self::Idle | Self::Waiting => Self::Running(if confirmed { CONFIRMED_INTERVAL } else { AUTO_INTERVAL }),
+            Self::Running(left) => Self::Paused(left),
+            Self::Paused(left) => Self::Running(left),
+        }
+    }
+
+    fn advance(&mut self, elapsed: StdDuration, confirmed: bool) -> bool {
+        let Self::Running(left) = self else { return false; };
+        *left = left.saturating_sub(elapsed);
+        if !left.is_zero() { return false; }
+        *self = if confirmed { Self::Waiting } else { Self::Running(AUTO_INTERVAL) };
+        true
+    }
+
+    fn running(self) -> bool { matches!(self, Self::Running(_)) }
+
+    fn warning(self) -> bool {
+        matches!(self, Self::Running(left) if left <= StdDuration::from_secs(10))
+    }
+
+    fn label(self, confirmed: bool) -> String {
+        match self {
+            Self::Waiting => "Enviei mensagem".into(),
+            Self::Idle if confirmed => "Enviei mensagem".into(),
+            Self::Idle => format!("▶ {}", reminder_text(AUTO_INTERVAL)),
+            Self::Running(left) => format!("⏸ {}", reminder_text(left)),
+            Self::Paused(left) => format!("▶ {}", reminder_text(left)),
+        }
+    }
+}
+
+fn reminder_text(remaining: StdDuration) -> String {
+    let secs = remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0);
+    format!("{:02}:{:02}", secs / 60, secs % 60)
+}
+
+#[test]
+fn automatic_reminder_warns_and_restarts_once() {
+    let mut timer = Reminder::Idle.click(false);
+    assert!(!timer.advance(StdDuration::from_secs(59), false));
+    assert!(!timer.warning());
+    assert!(!timer.advance(StdDuration::from_secs(1), false));
+    assert!(timer.warning());
+    assert!(timer.label(false).contains("00:10"));
+    assert!(timer.advance(StdDuration::from_secs(10), false));
+    assert_eq!(timer, Reminder::Running(AUTO_INTERVAL));
+    assert!(timer.advance(StdDuration::from_secs(200), false));
+    assert_eq!(timer, Reminder::Running(AUTO_INTERVAL));
+}
+
+#[test]
+fn confirmed_reminder_waits_for_each_message() {
+    let mut timer = Reminder::Idle;
+    assert!(!timer.advance(CONFIRMED_INTERVAL, true));
+    timer = timer.click(true);
+    assert!(!timer.advance(StdDuration::from_secs(49), true));
+    assert!(!timer.warning());
+    assert!(!timer.advance(StdDuration::from_secs(1), true));
+    assert!(timer.warning());
+    assert!(!timer.advance(StdDuration::from_millis(9999), true));
+    assert!(timer.label(true).contains("00:01"));
+    assert!(timer.advance(StdDuration::from_millis(1), true));
+    assert_eq!(timer, Reminder::Waiting);
+    assert!(!timer.advance(StdDuration::from_secs(300), true));
+    assert_eq!(timer, Reminder::Waiting);
+    timer = timer.click(true);
+    assert!(timer.label(true).contains("01:00"));
+    assert!(timer.advance(CONFIRMED_INTERVAL, true));
+    assert_eq!(timer, Reminder::Waiting);
+}
+
+#[test]
+fn reminder_pause_preserves_time() {
+    let mut timer = Reminder::Idle.click(true);
+    timer.advance(StdDuration::from_secs(42), true);
+    timer = timer.click(true);
+    assert!(!timer.advance(CONFIRMED_INTERVAL, true));
+    assert_eq!(timer.click(true), Reminder::Running(StdDuration::from_secs(18)));
+}
+
 const NUM_TABS: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,9 +195,9 @@ pub struct DynamicIslandApp {
     milestones: Vec<Milestone>,
     avatar_tex: Option<TextureHandle>,
 
-    // Timer opcional de 1 minuto (cooldown MEE6)
-    timer_running: bool,
-    timer_remaining: f32,
+    // Lembrete recorrente de mensagem
+    reminder: Reminder,
+    confirm_message: bool,
     sound_enabled: bool,
     alert_sound: AlertSound,
     alert_flash_until: Option<Instant>,
@@ -200,8 +293,8 @@ impl DynamicIslandApp {
             milestones: cfg.milestones,
             avatar_tex: None,
 
-            timer_running: false,
-            timer_remaining: COOLDOWN_SECS,
+            reminder: Reminder::Idle,
+            confirm_message: cfg.confirm_message,
             sound_enabled: cfg.sound_enabled,
             alert_sound: cfg.alert_sound,
             alert_flash_until: None,
@@ -329,6 +422,7 @@ impl DynamicIslandApp {
         cfg.anim_style = self.anim_style;
         cfg.spectrum_style = self.spectrum_style;
         cfg.alert_sound = self.alert_sound;
+        cfg.confirm_message = self.confirm_message;
         cfg.sound_enabled = self.sound_enabled;
         cfg.hover_expand = self.hover_expand;
         cfg.free_position = self.free_position;
@@ -387,18 +481,36 @@ impl DynamicIslandApp {
         )
     }
 
-    fn tick_cooldown(&mut self, dt: f32) {
-        if !self.timer_running {
-            return;
+    fn timer_rect(&self, rect: Rect) -> Option<Rect> {
+        if !self.confirm_message && self.reminder == Reminder::Idle { return None; }
+        Some(Rect::from_center_size(Pos2::new(rect.left() + 160.0, rect.center().y), Vec2::new(132.0, 30.0)))
+    }
+
+    fn timer_color(&self, pal: IslandPalette, time: f64) -> Color32 {
+        if self.reminder.warning() {
+            let pulse = (time * 4.0).sin() as f32;
+            if pal.is_light { Color32::from_rgb(255, 196, 35) }
+            else { Color32::from_rgb(255, (211.0 + pulse * 23.0) as u8, 65) }
+        } else if self.reminder == Reminder::Waiting || self.alert_flash_until.is_some_and(|t| Instant::now() < t) {
+            pal.green
+        } else {
+            pal.accent
         }
-        self.timer_remaining -= dt;
-        if self.timer_remaining <= 0.0 {
-            self.timer_remaining = COOLDOWN_SECS;
+    }
+
+    fn click_reminder(&mut self) {
+        self.reminder = self.reminder.click(self.confirm_message);
+        self.alert_flash_until = None;
+        self.toast_until = None;
+    }
+
+    fn tick_cooldown(&mut self, elapsed: StdDuration) {
+        if self.reminder.advance(elapsed, self.confirm_message) {
             self.alert_flash_until = Some(Instant::now() + StdDuration::from_secs(4));
             if self.sound_enabled {
                 sound::play_alert_sound(self.alert_sound);
             }
-            self.show_toast("⏰ Cooldown pronto! Mande mensagem (+XP)", 100.0);
+            if !self.confirm_message { self.show_toast("Hora de enviar uma mensagem no Discord", 100.0); }
             if self.auto_sync_discord && self.sync_error.is_none() && self.is_connected() {
                 self.start_discord_sync(false);
             }
@@ -677,7 +789,7 @@ impl DynamicIslandApp {
                 0 => (504.0, 214.0), // Live XP & Meta rápida
                 1 => (504.0, 302.0), // Previsões & Cronograma
                 2 => (504.0, if self.sync_error.is_some() { 332.0 } else { 304.0 }), // Conectar Servidor MEE6
-                _ => (504.0, 314.0), // Aparência & Sistema
+                _ => (504.0, 344.0), // Aparência & Sistema
             };
             (w, h + if self.available_update.is_some() { 31.0 } else { 0.0 })
         } else if has_toast {
@@ -706,6 +818,10 @@ impl DynamicIslandApp {
         let now = Instant::now();
         if hovered {
             self.leave_since = None;
+            if !self.expanded && self.timer_rect(island_rect).is_some_and(|r| cursor_local.is_some_and(|p| r.contains(p))) {
+                self.hover_since = None;
+                return;
+            }
             if self.hover_expand && !self.expanded {
                 let since = *self.hover_since.get_or_insert(now);
                 if since.elapsed() >= StdDuration::from_millis(90) {
@@ -758,7 +874,9 @@ impl DynamicIslandApp {
             pal.accent
         };
 
-        let border_col = if alert_active {
+        let border_col = if self.reminder.warning() || self.reminder == Reminder::Waiting {
+            self.timer_color(pal, ui.input(|i| i.time))
+        } else if alert_active {
             Color32::from_rgba_unmultiplied(pal.green.r(), pal.green.g(), pal.green.b(), 200)
         } else {
             pal.border
@@ -910,15 +1028,20 @@ impl DynamicIslandApp {
             .map(|t| Instant::now() < t)
             .unwrap_or(false);
 
+        let timer = self.timer_rect(rect);
         let pill = ui.interact(rect, ui.id().with("pill_click"), Sense::click_and_drag())
             .on_hover_cursor(egui::CursorIcon::Grab);
         self.begin_drag(&pill, rect);
-        if pill.clicked() {
+        let over_timer = timer.is_some_and(|r| ui.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))));
+        if over_timer { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+        if pill.clicked() && over_timer {
+            self.click_reminder();
+        } else if pill.clicked() {
             self.expanded = true;
             self.physics.trigger_nudge(45.0);
         }
 
-        if toast_active {
+        if toast_active && timer.is_none() {
             if let Some(msg) = &self.toast_text {
                 painter.circle_filled(Pos2::new(rect.left() + 18.0, rect.center().y), 4.2, accent);
                 painter.text(
@@ -952,33 +1075,25 @@ impl DynamicIslandApp {
             Stroke::new(1.0_f32, pal.border),
         );
 
-        let mid_text = if self.timer_running {
-            let secs = self.timer_remaining.ceil().max(0.0) as u32;
-            format!("{:02}:{:02}", secs / 60, secs % 60)
-        } else if self.is_connected() {
-            let lvl_max = xp_for_level(self.current_level);
-            format!(
-                "{} / {}",
-                compact_xp(self.current_xp),
-                compact_xp(lvl_max)
-            )
+        if let Some(button) = timer {
+            let color = self.timer_color(pal, ui.input(|i| i.time));
+            let bright = self.reminder.warning() || self.reminder == Reminder::Waiting;
+            painter.rect_filled(button, 13.0, if bright { color } else { color.linear_multiply(if over_timer { 0.4 } else { 0.22 }) });
+            painter.text(button.center(), Align2::CENTER_CENTER, self.reminder.label(self.confirm_message),
+                FontId::proportional(11.8), if bright { Color32::BLACK } else { pal.fg });
         } else {
-            "Conectar MEE6".to_string()
-        };
-
-        painter.text(
-            Pos2::new(div_x + 10.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            mid_text,
-            FontId::monospace(11.8),
-            if alert_active { pal.green } else { pal.sec },
-        );
+            let mid_text = if self.is_connected() {
+                format!("{} / {}", compact_xp(self.current_xp), compact_xp(xp_for_level(self.current_level)))
+            } else { "Conectar MEE6".to_string() };
+            painter.text(Pos2::new(div_x + 10.0, rect.center().y), Align2::LEFT_CENTER,
+                mid_text, FontId::monospace(11.8), pal.sec);
+        }
 
         let spec_rect = Rect::from_min_size(
             Pos2::new(rect.right() - 50.0, rect.center().y - 9.0),
             Vec2::new(24.0, 18.0),
         );
-        self.paint_spectrum(painter, spec_rect, accent, self.timer_running || self.sync_rx.is_some() || alert_active);
+        self.paint_spectrum(painter, spec_rect, accent, self.reminder.running() || self.sync_rx.is_some() || alert_active);
 
         if self.available_update.is_some() {
             let c = Pos2::new(rect.right() - 15.0, rect.center().y);
@@ -1265,7 +1380,7 @@ impl DynamicIslandApp {
 
         ui.add_space(6.0);
 
-        // Rodapé funcional: Previsão rápida + Timer 1m opcional + Copiar Discord
+        // Rodapé funcional: Previsão rápida + Lembrete opcional + Copiar Discord
         ui.horizontal(|ui| {
             egui::Frame::none()
                 .fill(pal.card_alt)
@@ -1292,24 +1407,20 @@ impl DynamicIslandApp {
                     self.copy_discord_text(plan);
                 }
 
-                let t_lbl = if self.timer_running {
-                    let s = self.timer_remaining.ceil().max(0.0) as u32;
-                    format!("⏸ {:02}:{:02}", s / 60, s % 60)
-                } else {
-                    "▶ 1m".to_string()
+                let bright = self.reminder.warning() || self.reminder == Reminder::Waiting;
+                let color = self.timer_color(pal, ui.input(|i| i.time));
+                let t_btn = egui::Button::new(RichText::new(self.reminder.label(self.confirm_message))
+                    .size(11.5).strong().color(if bright { Color32::BLACK } else { pal.fg }))
+                    .fill(if bright { color } else { color.linear_multiply(0.24) })
+                    .rounding(11.0).min_size(Vec2::new(72.0, 28.0));
+                let hint = match self.reminder {
+                    Reminder::Running(_) => "Pausar contagem",
+                    Reminder::Paused(_) => "Retomar contagem",
+                    _ if self.confirm_message => "Clique após enviar a mensagem para iniciar 60 segundos",
+                    _ => "Iniciar lembrete automático a cada 70 segundos",
                 };
-                let t_btn = egui::Button::new(
-                    RichText::new(t_lbl)
-                        .size(11.0)
-                        .strong()
-                        .color(if self.timer_running { Color32::WHITE } else { pal.fg }),
-                )
-                .fill(if self.timer_running { accent } else { pal.card_alt })
-                .rounding(Rounding::same(11.0))
-                .min_size(Vec2::new(66.0, 28.0));
-                if ui.add(t_btn).on_hover_text("Lembrete de cooldown 60s").clicked() {
-                    self.timer_running = !self.timer_running;
-                    self.physics.trigger_nudge(50.0);
+                if ui.add(t_btn).on_hover_text(hint).clicked() {
+                    self.click_reminder();
                 }
             });
         });
@@ -1622,6 +1733,11 @@ impl DynamicIslandApp {
         };
         ui.label(RichText::new(hint).size(11.0).color(pal.sec));
         ui.separator();
+        if choices(ui, pal, "Lembrete", &mut self.confirm_message, [false, true], ["Automático · 70 s", "Confirmado · 60 s"]) {
+            self.reminder = Reminder::Idle;
+            self.alert_flash_until = None;
+            changed = true;
+        }
         ui.horizontal(|ui| {
             ui.add_sized([84.0, 24.0], egui::Label::new(RichText::new("Alerta").size(12.0)));
             ui.visuals_mut().window_fill = pal.card;
@@ -1796,13 +1912,14 @@ impl eframe::App for DynamicIslandApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = Instant::now();
-        let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.05);
+        let elapsed = now - self.last_frame;
+        let dt = elapsed.as_secs_f32().clamp(0.001, 0.05);
         self.last_frame = now;
 
         self.position_window(ctx);
         self.poll_background(ctx);
         self.poll_updates(ctx);
-        self.tick_cooldown(dt);
+        self.tick_cooldown(elapsed);
         self.flush_config_if_needed(false);
 
         let mut raw_scroll_y = 0.0_f32;
@@ -1853,7 +1970,7 @@ impl eframe::App for DynamicIslandApp {
         ctx.set_visuals(visuals);
 
         let plan = self.build_plan();
-        let alert_active = self
+        let alert_active = self.reminder == Reminder::Waiting || self
             .alert_flash_until
             .map(|t| Instant::now() < t)
             .unwrap_or(false);
@@ -1864,7 +1981,7 @@ impl eframe::App for DynamicIslandApp {
                 .show(ctx, |ui| {
                     self.ui_studio_mode(ctx, ui, pal, &plan, alert_active);
                 });
-            ctx.request_repaint_after(StdDuration::from_millis(if self.timer_running || self.sync_rx.is_some() { 16 } else { 60 }));
+            ctx.request_repaint_after(StdDuration::from_millis(if self.reminder.running() || self.sync_rx.is_some() { 16 } else { 60 }));
             return;
         }
 
@@ -1901,10 +2018,10 @@ impl eframe::App for DynamicIslandApp {
                 }
             });
 
-        if animating || self.timer_running || alert_active {
+        if animating || self.reminder.warning() {
             ctx.request_repaint_after(StdDuration::from_millis(8));
         } else {
-            ctx.request_repaint_after(StdDuration::from_millis(if self.sync_rx.is_some() { 24 } else { 40 }));
+            ctx.request_repaint_after(StdDuration::from_millis(if self.sync_rx.is_some() || self.reminder.running() { 24 } else { 40 }));
         }
     }
 }

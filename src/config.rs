@@ -22,6 +22,7 @@ pub struct IslandConfig {
     pub chart_layout: ChartLayout,
     pub export_format: ExportFormat,
     pub alert_sound: AlertSound,
+    pub confirm_message: bool,
     pub sound_enabled: bool,
     pub auto_add_xp: bool,
     pub hover_expand: bool,
@@ -60,6 +61,7 @@ impl Default for IslandConfig {
             chart_layout: ChartLayout::UltraRings,
             export_format: ExportFormat::Wide16x9,
             alert_sound: AlertSound::AppleChime,
+            confirm_message: false,
             sound_enabled: true,
             auto_add_xp: true,
             hover_expand: true,
@@ -224,6 +226,7 @@ fn serialize_ini(cfg: &IslandConfig) -> String {
     out.push_str(&format!("chart_layout={}\n", chart_layout_id(cfg.chart_layout)));
     out.push_str(&format!("export_format={}\n", export_format_id(cfg.export_format)));
     out.push_str(&format!("alert_sound={}\n", alert_sound_id(cfg.alert_sound)));
+    out.push_str(&format!("confirm_message={}\n", cfg.confirm_message));
     out.push_str(&format!("sound_enabled={}\n", cfg.sound_enabled));
     out.push_str(&format!("auto_add_xp={}\n", cfg.auto_add_xp));
     out.push_str(&format!("hover_expand={}\n", cfg.hover_expand));
@@ -278,6 +281,7 @@ fn parse_ini(text: &str) -> IslandConfig {
             "chart_layout" => if let Some(x) = chart_layout_from_id(v) { cfg.chart_layout = x; },
             "export_format" => if let Some(x) = export_format_from_id(v) { cfg.export_format = x; },
             "alert_sound" => if let Some(x) = alert_sound_from_id(v) { cfg.alert_sound = x; },
+            "confirm_message" => cfg.confirm_message = v == "true",
             "sound_enabled" => if let Ok(b) = v.parse::<bool>() { cfg.sound_enabled = b; },
             "auto_add_xp" => if let Ok(b) = v.parse::<bool>() { cfg.auto_add_xp = b; },
             "hover_expand" => if let Ok(b) = v.parse::<bool>() { cfg.hover_expand = b; },
@@ -339,6 +343,7 @@ mod tests {
         cfg.island_shape = IslandShape::Notch;
         cfg.anim_style = AnimStyle::Snappy;
         cfg.rank_cache.remember("123456789012345678", "@Example", 510123);
+        cfg.confirm_message = true;
         cfg.rank_hint = Some(510123);
         cfg.free_position = Some((315, 180));
         let parsed = parse_ini(&serialize_ini(&cfg));
@@ -346,6 +351,8 @@ mod tests {
         assert_eq!(parsed.island_shape, IslandShape::Notch);
         assert_eq!(parsed.anim_style, AnimStyle::Snappy);
         assert_eq!(parsed.rank_cache.lookup("123456789012345678", "example"), Some(510123));
+        assert!(parsed.confirm_message);
+        assert!(!parse_ini("").confirm_message);
         assert_eq!(parsed.rank_hint, cfg.rank_hint);
         assert_eq!(parsed.free_position, cfg.free_position);
     }
