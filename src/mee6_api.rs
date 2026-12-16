@@ -60,7 +60,7 @@ pub fn extract_guild_id(input: &str) -> Option<String> {
 const PAGE_SIZE: usize = 1000;
 pub enum SyncEvent {
     Searching(usize),
-    Retry(u64),
+    Retry(Instant),
     Finished(Result<Mee6SyncData, String>),
 }
 
@@ -219,6 +219,24 @@ fn pause(stop: &mpsc::Receiver<()>, duration: Duration) -> Result<(), String> {
     }
 }
 
+// Shared across manual, timer and automatic searches, even after cancellation.
+static BLOCKED_UNTIL: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+fn cooldown(attempt: usize, server: Option<u64>) -> Duration {
+    let fallback = 60u64 << attempt.min(3);
+    Duration::from_secs(server.unwrap_or(fallback).max(5).saturating_add(1))
+}
+
+fn register_limit(attempt: usize, server: Option<u64>) -> Result<Instant, String> {
+    let deadline = Instant::now()
+        .checked_add(cooldown(attempt, server))
+        .ok_or("Prazo de espera do MEE6 inválido.")?;
+    let mut shared = BLOCKED_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
+    let until = shared.map_or(deadline, |previous| previous.max(deadline));
+    *shared = Some(until);
+    Ok(until)
+}
+
 const MAX_PARALLEL: usize = 3;
 #[derive(Default)]
 struct Pace {
@@ -262,16 +280,6 @@ fn response_page(response: &Response, page: usize) -> Result<Page<'_>, (String, 
                 return permanent(
                     "O MEE6 retornou uma página web. Confira o ranking no navegador.".into(),
                 );
-            }
-            #[derive(Deserialize)]
-            struct ApiError {
-                status_code: u32,
-            }
-            if matches!(
-                serde_json::from_slice(&response.body),
-                Ok(ApiError { status_code: 429 })
-            ) {
-                return Err(("Limite de consultas do MEE6".into(), Some(15)));
             }
             "Resposta incompleta do MEE6".to_string()
         }
@@ -338,10 +346,21 @@ fn fetch_mee6_player(
     let mut retries = std::collections::VecDeque::new();
     let mut next = Instant::now();
     let mut probing = true;
+    let mut limited = false;
+    let previous = *BLOCKED_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(until) = previous.filter(|t| *t > next) {
+        next = until;
+        limited = true;
+        tx.send(SyncEvent::Retry(until))
+            .map_err(|_| "Busca cancelada")?;
+    }
     loop {
         pause(stop, Duration::ZERO)?;
         // Probe just one page on startup: most refreshes are cache hits.
-        let limit = if probing { 1 } else { pace.limit };
+        if pending.is_empty() && next > Instant::now() {
+            pause(stop, next.saturating_duration_since(Instant::now()))?;
+        }
+        let limit = if probing || limited { 1 } else { pace.limit };
         if pending.len() < limit && Instant::now() >= next {
             let job = retries.pop_front().or_else(|| {
                 while let Some(&(idx, page)) = pages.peek() {
@@ -365,7 +384,13 @@ fn fetch_mee6_player(
                     .map_err(|_| "Não foi possível consultar o MEE6.")?;
                 pending.push((page, attempt, request));
                 next = Instant::now()
-                    + Duration::from_millis(if limit == 1 && !probing { 600 } else { 180 });
+                    + Duration::from_millis(if limited {
+                        2000
+                    } else if limit == 1 && !probing {
+                        1000
+                    } else {
+                        500
+                    });
             } else if pending.is_empty() {
                 break;
             }
@@ -380,6 +405,33 @@ fn fetch_mee6_player(
             retry_after: None,
             body: Vec::new(),
         });
+        let mut response = response;
+        if response.status == 200 && response.body.len() <= 4096 {
+            #[derive(Deserialize)]
+            struct ApiError {
+                status_code: u32,
+            }
+            if matches!(
+                serde_json::from_slice(&response.body),
+                Ok(ApiError { status_code: 429 })
+            ) {
+                response.status = 429;
+            }
+        }
+        if response.status == 429 {
+            let until = register_limit(attempt, response.retry_after)?;
+            if attempt >= 4 {
+                return Err(
+                    "O MEE6 continua limitando as consultas. Aguarde antes de sincronizar.".into(),
+                );
+            }
+            limited = true;
+            next = next.max(until);
+            retries.push_front((page, attempt + 1));
+            tx.send(SyncEvent::Retry(next))
+                .map_err(|_| "Busca cancelada")?;
+            continue;
+        }
         let mut result = match response_page(&response, page) {
             Ok(result) => result,
             Err((_, Some(delay))) if attempt < 2 && delay <= 30 => {
@@ -387,7 +439,7 @@ fn fetch_mee6_player(
                 let wait = delay.max(2 << attempt);
                 next = next.max(Instant::now() + Duration::from_secs(wait));
                 retries.push_back((page, attempt + 1));
-                tx.send(SyncEvent::Retry(wait))
+                tx.send(SyncEvent::Retry(next))
                     .map_err(|_| "Busca cancelada")?;
                 continue;
             }
@@ -436,6 +488,15 @@ fn fetch_mee6_player(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_retry_after_and_backoff() {
+        assert!(cooldown(0, Some(95)) >= Duration::from_secs(95));
+        assert!(cooldown(0, None) >= Duration::from_secs(60));
+        assert!(cooldown(1, None) > cooldown(0, None));
+        assert!(cooldown(2, None) > cooldown(1, None));
+        assert!(cooldown(0, Some(0)) > Duration::ZERO);
+    }
 
     #[test]
     fn deep_search_and_hint() {

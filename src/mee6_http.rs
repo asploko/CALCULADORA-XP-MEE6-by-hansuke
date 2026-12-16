@@ -73,13 +73,15 @@ impl Request {
     pub fn finish(self) -> Option<Response> {
         let msg = self.op.GetResults().ok()?;
         let status = msg.StatusCode().ok()?.0 as u32;
-        let retry_after = msg
-            .Headers()
-            .ok()
-            .and_then(|h| h.RetryAfter().ok())
-            .and_then(|r| r.Delta().ok())
-            .and_then(|d| d.Value().ok())
-            .map(|t| (t.Duration.max(0) as u64).div_ceil(10_000_000));
+        let retry_after = msg.Headers().ok()?.RetryAfter().ok().and_then(|header| {
+            if let Some(delta) = header.Delta().ok().and_then(|d| d.Value().ok()) {
+                return Some((delta.Duration.max(0) as u64).div_ceil(10_000_000));
+            }
+            let date = header.Date().ok()?.Value().ok()?;
+            // Windows DateTime counts 100 ns ticks from 1601, UTC.
+            let unix = date.UniversalTime / 10_000_000 - 11_644_473_600;
+            Some(unix.saturating_sub(chrono::Utc::now().timestamp()).max(0) as u64)
+        });
         let mut body = Vec::new();
         if status == 200 {
             // GetAsync completes after the response body is buffered.

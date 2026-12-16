@@ -84,7 +84,7 @@ pub struct DynamicIslandApp {
     rank_cache: mee6_api::RankCache,
     rank_hint: String,
     searching: usize,
-    retry_seconds: Option<u64>,
+    retry_until: Option<Instant>,
     last_auto_sync: Instant,
 
     // Dados ao vivo do jogador + alvo de previsão
@@ -183,7 +183,7 @@ impl DynamicIslandApp {
             rank_cache: cfg.rank_cache,
             rank_hint: cfg.rank_hint.map(|n| n.to_string()).unwrap_or_default(),
             searching: 1,
-            retry_seconds: None,
+            retry_until: None,
             last_auto_sync: now_inst,
 
             username: cfg.username,
@@ -269,7 +269,7 @@ impl DynamicIslandApp {
             return;
         }
         let hint = hint.or_else(|| self.rank_cache.lookup(&guild, &query));
-        self.retry_seconds = None;
+        self.retry_until = None;
         self.searching = hint.unwrap_or(1);
         self.sync_error = None;
         self.last_auto_sync = Instant::now();
@@ -414,12 +414,12 @@ impl DynamicIslandApp {
             };
             if let Some(event) = event {
                 let result = match event {
-                    SyncEvent::Retry(seconds) => {
-                        self.retry_seconds = Some(seconds);
+                    SyncEvent::Retry(until) => {
+                        self.retry_until = Some(until);
                         return;
                     }
                     SyncEvent::Searching(start) => {
-                        self.retry_seconds = None;
+                        self.retry_until = None;
                         self.searching = start;
                         return;
                     }
@@ -1494,8 +1494,9 @@ impl DynamicIslandApp {
         if let Some(error) = &self.sync_error {
             ui.label(RichText::new(error).size(11.0).color(pal.red));
         }
-        if let Some(seconds) = self.retry_seconds.filter(|_| self.sync_rx.is_some()) {
-            ui.label(RichText::new(format!("Aguardando {seconds} s para repetir a consulta ao MEE6…")).size(11.5).color(pal.sec));
+        if let Some(until) = self.retry_until.filter(|_| self.sync_rx.is_some()) {
+            let seconds = until.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u64;
+            ui.label(RichText::new(format!("Pausa do MEE6 · retomando a busca em {seconds} s")).size(11.5).color(pal.sec));
         } else if self.sync_rx.is_some() {
             ui.label(RichText::new(format!("Consultando a partir de #{}…", format_xp_number(self.searching as u64))).size(11.5).color(pal.sec));
         } else if connected && self.sync_error.is_none() {

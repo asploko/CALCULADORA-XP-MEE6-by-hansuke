@@ -37,6 +37,10 @@ Acompanhe o progresso na aba **Servidor** ou clique em **Cancelar**. Se sua cont
 - **Posição livre** permite arrastar a cápsula ou a barra superior da ilha aberta. A posição fica salva no monitor principal.
 - **Painel completo** abre pela seta no topo. Use a roda do mouse para alternar abas no modo compacto.
 
+### Limite de consultas (HTTP 429)
+
+Se o MEE6 limitar a busca, aguarde a contagem regressiva. O app respeita o prazo informado pelo servidor e tenta novamente na mesma página, com uma consulta por vez. Se o servidor não indicar o prazo, o intervalo aumenta a cada tentativa. Após quatro novas tentativas sem sucesso, aguarde antes de sincronizar manualmente.
+
 ## Dados e compatibilidade
 
 O aplicativo salva preferências e identificadores localmente em `%APPDATA%\MEE6-Dynamic-Island-by-hansuke\settings.ini`. O caminho anterior foi mantido por compatibilidade. O app consulta o MEE6, a CDN do Discord para o avatar e o GitHub para verificar atualizações. A inicialização com o Windows vem ativada e pode ser desmarcada nos Ajustes.
