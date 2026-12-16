@@ -21,15 +21,17 @@ use crate::renderer::{
     pixmap_to_half_preview_rgba, pixmap_to_straight_rgba, render_infographic, FontPack, CANVAS_H,
     CANVAS_W,
 };
+use crate::sound::{play_alert_sound, AlertSound};
 use crate::theme::{AppPalette, AppTheme, ChartLayout, ChartTheme};
 
 pub struct Mee6PlannerApp {
-    // Language, Themes & Layout
+    // Language, Themes, Layout & Settings Modal
     lang: Lang,
     app_theme: AppTheme,
     chart_theme: ChartTheme,
     separate_png_theme: bool,
     chart_layout: ChartLayout,
+    settings_open: bool,
 
     // Inputs
     username: String,
@@ -57,6 +59,7 @@ pub struct Mee6PlannerApp {
     reminder_remaining_secs: f32,
     reminder_last_tick: Option<Instant>,
     reminder_sound: bool,
+    alert_sound: AlertSound,
     reminder_cycles: u32,
     reminder_flash_until: Option<Instant>,
 
@@ -103,6 +106,7 @@ impl Mee6PlannerApp {
             chart_theme,
             separate_png_theme: false,
             chart_layout,
+            settings_open: false,
             username: "Player".to_string(),
             current_level: 45,
             current_level_xp: 7780,
@@ -124,6 +128,7 @@ impl Mee6PlannerApp {
             reminder_remaining_secs: 60.0,
             reminder_last_tick: None,
             reminder_sound: true,
+            alert_sound: AlertSound::AppleChime,
             reminder_cycles: 0,
             reminder_flash_until: None,
             ocr_rx: None,
@@ -210,7 +215,7 @@ impl Mee6PlannerApp {
                 self.reminder_flash_until = Some(now + StdDuration::from_secs(5));
                 self.status_msg = self.lang.ui_reminder_alert(self.reminder_cycles);
                 if self.reminder_sound {
-                    play_notification_beep();
+                    play_alert_sound(self.alert_sound);
                 }
             }
         }
@@ -520,7 +525,7 @@ impl eframe::App for Mee6PlannerApp {
                     ui.label(RichText::new(&self.status_msg).size(12.0).color(pal.text_secondary));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
-                            RichText::new("CALCULADORA-XP/MEE6 by hansuke • v2.1")
+                            RichText::new("CALCULADORA-XP/MEE6 by hansuke • v2.2")
                                 .size(11.5)
                                 .color(pal.text_muted),
                         );
@@ -542,66 +547,35 @@ impl eframe::App for Mee6PlannerApp {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        // Brand Header + PT | EN | ES
+                        // Brand Header + Gear Settings Button
                         ui.horizontal(|ui| {
                             if let Some(logo) = &self.logo_tex {
                                 ui.image((logo.id(), Vec2::splat(38.0)));
                             }
                             ui.add_space(4.0);
                             ui.vertical(|ui| {
-                                ui.label(
-                                    RichText::new("CALCULADORA-XP/MEE6")
-                                        .size(14.0)
-                                        .strong()
-                                        .color(pal.text_primary),
-                                );
                                 ui.horizontal(|ui| {
                                     ui.label(
-                                        RichText::new("by hansuke")
-                                            .size(11.5)
+                                        RichText::new("CALCULADORA-XP/MEE6")
+                                            .size(13.5)
                                             .strong()
-                                            .color(pal.accent),
+                                            .color(pal.text_primary),
                                     );
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        Frame::none()
-                                            .fill(pal.input)
-                                            .stroke(Stroke::new(1.0_f32, pal.border))
-                                            .rounding(Rounding::same(8.0))
-                                            .inner_margin(Margin::same(2.0))
-                                            .show(ui, |ui| {
-                                                ui.horizontal(|ui| {
-                                                    ui.spacing_mut().item_spacing.x = 2.0;
-                                                    for option in Lang::ALL.iter().rev() {
-                                                        let active = self.lang == *option;
-                                                        let btn = egui::Button::new(
-                                                            RichText::new(option.code())
-                                                                .size(10.5)
-                                                                .strong()
-                                                                .color(if active {
-                                                                    Color32::WHITE
-                                                                } else {
-                                                                    pal.text_secondary
-                                                                }),
-                                                        )
-                                                        .fill(if active {
-                                                            pal.accent
-                                                        } else {
-                                                            Color32::TRANSPARENT
-                                                        })
-                                                        .stroke(Stroke::NONE)
-                                                        .rounding(Rounding::same(6.0))
-                                                        .min_size(Vec2::new(26.0, 22.0));
-                                                        if ui.add(btn).clicked() && !active {
-                                                            self.lang = *option;
-                                                            self.status_msg =
-                                                                self.lang.ui_ready_status().into();
-                                                            self.dirty = true;
-                                                        }
-                                                    }
-                                                });
-                                            });
+                                        if gear_icon_button(ui, pal, self.settings_open)
+                                            .on_hover_text(self.lang.ui_settings_title())
+                                            .clicked()
+                                        {
+                                            self.settings_open = !self.settings_open;
+                                        }
                                     });
                                 });
+                                ui.label(
+                                    RichText::new("by hansuke")
+                                        .size(11.5)
+                                        .strong()
+                                        .color(pal.accent),
+                                );
                             });
                         });
 
@@ -914,123 +888,8 @@ impl eframe::App for Mee6PlannerApp {
 
                         ui.add_space(10.0);
 
-                        // STEP 4: Theme & Chart Style
-                        step_card(ui, pal, "4", self.lang.ui_sec_themes(), |ui| {
-                            ui.label(
-                                RichText::new(self.lang.ui_lbl_chart_layout())
-                                    .size(11.5)
-                                    .color(pal.text_secondary),
-                            );
-                            ui.add_space(4.0);
-                            ui.columns(3, |cols| {
-                                for (idx, layout) in ChartLayout::ALL.iter().enumerate() {
-                                    let active = self.chart_layout == *layout;
-                                    let btn = egui::Button::new(
-                                        RichText::new(layout.label(self.lang))
-                                            .size(11.0)
-                                            .strong()
-                                            .color(if active {
-                                                Color32::WHITE
-                                            } else {
-                                                pal.text_primary
-                                            }),
-                                    )
-                                    .fill(if active { pal.accent } else { pal.input })
-                                    .stroke(if active {
-                                        Stroke::NONE
-                                    } else {
-                                        Stroke::new(1.0_f32, pal.border)
-                                    })
-                                    .rounding(Rounding::same(8.0))
-                                    .min_size(Vec2::new(cols[idx].available_width(), 30.0));
-                                    if cols[idx].add(btn).clicked() && !active {
-                                        self.chart_layout = *layout;
-                                        self.dirty = true;
-                                    }
-                                }
-                            });
-
-                            ui.add_space(10.0);
-                            ui.label(
-                                RichText::new(self.lang.ui_lbl_app_theme())
-                                    .size(11.5)
-                                    .color(pal.text_secondary),
-                            );
-                            ui.add_space(4.0);
-                            ui.columns(2, |cols| {
-                                for (idx, theme) in AppTheme::ALL.iter().enumerate() {
-                                    let col = idx % 2;
-                                    let active = self.app_theme == *theme;
-                                    if theme_swatch_button(
-                                        &mut cols[col],
-                                        pal,
-                                        theme.label(self.lang),
-                                        theme.swatch(),
-                                        active,
-                                    )
-                                    .clicked()
-                                        && !active
-                                    {
-                                        self.app_theme = *theme;
-                                        apply_app_theme(ctx, self.app_theme);
-                                        if !self.separate_png_theme {
-                                            self.chart_theme = self.app_theme.matching_chart_theme();
-                                            self.dirty = true;
-                                        }
-                                    }
-                                    if idx < 4 {
-                                        cols[col].add_space(4.0);
-                                    }
-                                }
-                            });
-
-                            ui.add_space(8.0);
-                            if ui
-                                .checkbox(
-                                    &mut self.separate_png_theme,
-                                    RichText::new(self.lang.ui_chk_separate_png_theme())
-                                        .size(11.5)
-                                        .color(pal.text_secondary),
-                                )
-                                .changed()
-                            {
-                                if !self.separate_png_theme {
-                                    self.chart_theme = self.app_theme.matching_chart_theme();
-                                }
-                                self.dirty = true;
-                            }
-
-                            if self.separate_png_theme {
-                                ui.add_space(4.0);
-                                ui.columns(2, |cols| {
-                                    for (idx, theme) in ChartTheme::ALL.iter().enumerate() {
-                                        let col = idx % 2;
-                                        let active = self.chart_theme == *theme;
-                                        if theme_swatch_button(
-                                            &mut cols[col],
-                                            pal,
-                                            theme.label(self.lang),
-                                            theme.swatch(),
-                                            active,
-                                        )
-                                        .clicked()
-                                            && !active
-                                        {
-                                            self.chart_theme = *theme;
-                                            self.dirty = true;
-                                        }
-                                        if idx < 4 {
-                                            cols[col].add_space(4.0);
-                                        }
-                                    }
-                                });
-                            }
-                        });
-
-                        ui.add_space(10.0);
-
-                        // STEP 5: 1-Minute MEE6 Cooldown Message Reminder
-                        step_card(ui, pal, "5", self.lang.ui_sec_reminder(), |ui| {
+                        // STEP 4: 1-Minute MEE6 Cooldown Message Reminder
+                        step_card(ui, pal, "4", self.lang.ui_sec_reminder(), |ui| {
                             let secs = self.reminder_remaining_secs.ceil().clamp(0.0, 60.0) as u32;
                             let mins = secs / 60;
                             let rem_s = secs % 60;
@@ -1105,6 +964,20 @@ impl eframe::App for Mee6PlannerApp {
                                     RichText::new(self.lang.ui_chk_sound())
                                         .size(11.5)
                                         .color(pal.text_secondary),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if subtle_button(ui, pal, self.lang.ui_btn_test_sound()).clicked() {
+                                        play_alert_sound(self.alert_sound);
+                                    }
+                                });
+                            });
+
+                            ui.add_space(3.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(self.alert_sound.label(self.lang))
+                                        .size(11.0)
+                                        .color(pal.accent),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(
@@ -1339,7 +1212,285 @@ impl eframe::App for Mee6PlannerApp {
                 Color32::WHITE,
             );
         }
+
+        // ---- Floating Settings Modal (Gear Icon) ----
+        if self.settings_open {
+            let mut open = self.settings_open;
+            let mut close_clicked = false;
+            egui::Window::new(self.lang.ui_settings_title())
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .default_width(420.0)
+                .max_width(420.0)
+                .frame(
+                    Frame::none()
+                        .fill(pal.card)
+                        .stroke(Stroke::new(1.5_f32, pal.border_strong))
+                        .rounding(Rounding::same(18.0))
+                        .inner_margin(Margin::same(18.0)),
+                )
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(500.0)
+                        .show(ui, |ui| {
+                            // 1. Language
+                            ui.label(
+                                RichText::new(self.lang.ui_lbl_language())
+                                    .size(12.0)
+                                    .strong()
+                                    .color(pal.text_secondary),
+                            );
+                            ui.add_space(5.0);
+                            ui.columns(3, |cols| {
+                                let labels = [
+                                    (Lang::Pt, "Português"),
+                                    (Lang::En, "English"),
+                                    (Lang::Es, "Español"),
+                                ];
+                                for (idx, (option, name)) in labels.iter().enumerate() {
+                                    let active = self.lang == *option;
+                                    let btn = egui::Button::new(
+                                        RichText::new(*name)
+                                            .size(12.0)
+                                            .strong()
+                                            .color(if active {
+                                                Color32::WHITE
+                                            } else {
+                                                pal.text_primary
+                                            }),
+                                    )
+                                    .fill(if active { pal.accent } else { pal.input })
+                                    .stroke(if active {
+                                        Stroke::NONE
+                                    } else {
+                                        Stroke::new(1.0_f32, pal.border)
+                                    })
+                                    .rounding(Rounding::same(9.0))
+                                    .min_size(Vec2::new(cols[idx].available_width(), 32.0));
+                                    if cols[idx].add(btn).clicked() && !active {
+                                        self.lang = *option;
+                                        self.status_msg = self.lang.ui_ready_status().into();
+                                        self.dirty = true;
+                                    }
+                                }
+                            });
+
+                            ui.add_space(14.0);
+
+                            // 2. Chart Layout
+                            ui.label(
+                                RichText::new(self.lang.ui_lbl_chart_layout())
+                                    .size(12.0)
+                                    .strong()
+                                    .color(pal.text_secondary),
+                            );
+                            ui.add_space(5.0);
+                            ui.columns(3, |cols| {
+                                for (idx, layout) in ChartLayout::ALL.iter().enumerate() {
+                                    let active = self.chart_layout == *layout;
+                                    let btn = egui::Button::new(
+                                        RichText::new(layout.label(self.lang))
+                                            .size(11.5)
+                                            .strong()
+                                            .color(if active {
+                                                Color32::WHITE
+                                            } else {
+                                                pal.text_primary
+                                            }),
+                                    )
+                                    .fill(if active { pal.accent } else { pal.input })
+                                    .stroke(if active {
+                                        Stroke::NONE
+                                    } else {
+                                        Stroke::new(1.0_f32, pal.border)
+                                    })
+                                    .rounding(Rounding::same(9.0))
+                                    .min_size(Vec2::new(cols[idx].available_width(), 32.0));
+                                    if cols[idx].add(btn).clicked() && !active {
+                                        self.chart_layout = *layout;
+                                        self.dirty = true;
+                                    }
+                                }
+                            });
+
+                            ui.add_space(14.0);
+
+                            // 3. Themes (App + optional separate PNG)
+                            ui.label(
+                                RichText::new(self.lang.ui_lbl_app_theme())
+                                    .size(12.0)
+                                    .strong()
+                                    .color(pal.text_secondary),
+                            );
+                            ui.add_space(5.0);
+                            ui.columns(2, |cols| {
+                                for (idx, theme) in AppTheme::ALL.iter().enumerate() {
+                                    let col = idx % 2;
+                                    let active = self.app_theme == *theme;
+                                    if theme_swatch_button(
+                                        &mut cols[col],
+                                        pal,
+                                        theme.label(self.lang),
+                                        theme.swatch(),
+                                        active,
+                                    )
+                                    .clicked()
+                                        && !active
+                                    {
+                                        self.app_theme = *theme;
+                                        apply_app_theme(ctx, self.app_theme);
+                                        if !self.separate_png_theme {
+                                            self.chart_theme = self.app_theme.matching_chart_theme();
+                                            self.dirty = true;
+                                        }
+                                    }
+                                    if idx < 4 {
+                                        cols[col].add_space(5.0);
+                                    }
+                                }
+                            });
+
+                            ui.add_space(8.0);
+                            if ui
+                                .checkbox(
+                                    &mut self.separate_png_theme,
+                                    RichText::new(self.lang.ui_chk_separate_png_theme())
+                                        .size(12.0)
+                                        .color(pal.text_secondary),
+                                )
+                                .changed()
+                            {
+                                if !self.separate_png_theme {
+                                    self.chart_theme = self.app_theme.matching_chart_theme();
+                                }
+                                self.dirty = true;
+                            }
+
+                            if self.separate_png_theme {
+                                ui.add_space(5.0);
+                                ui.columns(2, |cols| {
+                                    for (idx, theme) in ChartTheme::ALL.iter().enumerate() {
+                                        let col = idx % 2;
+                                        let active = self.chart_theme == *theme;
+                                        if theme_swatch_button(
+                                            &mut cols[col],
+                                            pal,
+                                            theme.label(self.lang),
+                                            theme.swatch(),
+                                            active,
+                                        )
+                                        .clicked()
+                                            && !active
+                                        {
+                                            self.chart_theme = *theme;
+                                            self.dirty = true;
+                                        }
+                                        if idx < 4 {
+                                            cols[col].add_space(5.0);
+                                        }
+                                    }
+                                });
+                            }
+
+                            ui.add_space(14.0);
+
+                            // 4. Alert Sound Selector + Test button
+                            ui.label(
+                                RichText::new(self.lang.ui_lbl_alert_sound())
+                                    .size(12.0)
+                                    .strong()
+                                    .color(pal.text_secondary),
+                            );
+                            ui.add_space(5.0);
+                            for snd in AlertSound::ALL {
+                                let active = self.alert_sound == snd;
+                                ui.horizontal(|ui| {
+                                    let btn = egui::Button::new(
+                                        RichText::new(snd.label(self.lang))
+                                            .size(12.0)
+                                            .strong()
+                                            .color(if active {
+                                                Color32::WHITE
+                                            } else {
+                                                pal.text_primary
+                                            }),
+                                    )
+                                    .fill(if active { pal.accent } else { pal.input })
+                                    .stroke(if active {
+                                        Stroke::NONE
+                                    } else {
+                                        Stroke::new(1.0_f32, pal.border)
+                                    })
+                                    .rounding(Rounding::same(8.0))
+                                    .min_size(Vec2::new(ui.available_width() - 68.0, 28.0));
+                                    if ui.add(btn).clicked() {
+                                        self.alert_sound = snd;
+                                        play_alert_sound(snd);
+                                    }
+                                    if subtle_button(ui, pal, self.lang.ui_btn_test_sound()).clicked() {
+                                        play_alert_sound(snd);
+                                    }
+                                });
+                                ui.add_space(3.0);
+                            }
+
+                            ui.add_space(10.0);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let close_btn = egui::Button::new(
+                                    RichText::new(self.lang.ui_btn_close())
+                                        .size(12.5)
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(pal.accent)
+                                .rounding(Rounding::same(9.0))
+                                .min_size(Vec2::new(90.0, 32.0));
+                                if ui.add(close_btn).clicked() {
+                                    close_clicked = true;
+                                }
+                            });
+                        });
+                });
+            self.settings_open = open && !close_clicked;
+        }
     }
+}
+
+/// Crisp vector-drawn gear icon button (never depends on Unicode symbol fonts).
+fn gear_icon_button(ui: &mut egui::Ui, pal: AppPalette, active: bool) -> egui::Response {
+    let size = Vec2::splat(30.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let bg = if active {
+        pal.accent
+    } else if response.hovered() {
+        pal.input_hover
+    } else {
+        pal.input
+    };
+    let stroke = if active {
+        Stroke::NONE
+    } else {
+        Stroke::new(1.0_f32, pal.border_strong)
+    };
+    ui.painter().rect(rect, Rounding::same(8.0), bg, stroke);
+
+    let c = rect.center();
+    let fg = if active { Color32::WHITE } else { pal.text_primary };
+
+    // Draw 8 crisp gear teeth
+    for i in 0..8 {
+        let ang = (i as f32) * std::f32::consts::FRAC_PI_4;
+        let p1 = egui::pos2(c.x + ang.cos() * 5.8, c.y + ang.sin() * 5.8);
+        let p2 = egui::pos2(c.x + ang.cos() * 9.0, c.y + ang.sin() * 9.0);
+        ui.painter().line_segment([p1, p2], Stroke::new(2.3_f32, fg));
+    }
+    // Outer ring + inner hub
+    ui.painter().circle_stroke(c, 5.5, Stroke::new(2.0_f32, fg));
+    ui.painter().circle_filled(c, 2.3, bg);
+
+    response
 }
 
 fn step_card(
@@ -1522,15 +1673,3 @@ fn apply_app_theme(ctx: &egui::Context, theme: AppTheme) {
     style.visuals = visuals;
     ctx.set_style(style);
 }
-
-#[cfg(target_os = "windows")]
-fn play_notification_beep() {
-    use windows::Win32::System::Diagnostics::Debug::MessageBeep;
-    use windows::Win32::UI::WindowsAndMessaging::MB_OK;
-    unsafe {
-        let _ = MessageBeep(MB_OK);
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn play_notification_beep() {}

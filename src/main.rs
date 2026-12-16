@@ -5,6 +5,7 @@ mod i18n;
 mod math;
 mod ocr;
 mod renderer;
+mod sound;
 mod theme;
 
 use std::sync::Arc;

@@ -741,4 +741,44 @@ impl Lang {
             Lang::Es => format!("Avisos enviados: {cycles}"),
         }
     }
+
+    pub fn ui_settings_title(self) -> &'static str {
+        match self {
+            Lang::Pt => "Configurações",
+            Lang::En => "Settings",
+            Lang::Es => "Configuración",
+        }
+    }
+
+    pub fn ui_lbl_language(self) -> &'static str {
+        match self {
+            Lang::Pt => "Idioma",
+            Lang::En => "Language",
+            Lang::Es => "Idioma",
+        }
+    }
+
+    pub fn ui_lbl_alert_sound(self) -> &'static str {
+        match self {
+            Lang::Pt => "Som da notificação (1 min)",
+            Lang::En => "Alert sound (1 min)",
+            Lang::Es => "Sonido de alerta (1 min)",
+        }
+    }
+
+    pub fn ui_btn_test_sound(self) -> &'static str {
+        match self {
+            Lang::Pt => "Testar",
+            Lang::En => "Test",
+            Lang::Es => "Probar",
+        }
+    }
+
+    pub fn ui_btn_close(self) -> &'static str {
+        match self {
+            Lang::Pt => "Fechar",
+            Lang::En => "Close",
+            Lang::Es => "Cerrar",
+        }
+    }
 }
