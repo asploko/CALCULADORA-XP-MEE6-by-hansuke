@@ -344,6 +344,10 @@ impl DynamicIslandApp {
         self.connected_guild_name.is_some()
     }
 
+    fn waiting_for_mee6(&self) -> bool {
+        self.sync_rx.is_some() && self.retry_until.is_some_and(|t| t > Instant::now())
+    }
+
     fn start_discord_sync(&mut self, notify: bool) {
         if self.sync_rx.is_some() {
             return;
@@ -362,6 +366,11 @@ impl DynamicIslandApp {
             return;
         }
         let hint = hint.or_else(|| self.rank_cache.lookup(&guild, &query));
+        if !notify && hint.is_none() {
+            self.sync_error = Some("Informe a posição do /rank ou clique em Conectar para iniciar a busca.".into());
+            self.active_tab = 2;
+            return;
+        }
         self.retry_until = None;
         self.searching = hint.unwrap_or(1);
         self.sync_error = None;
@@ -369,7 +378,7 @@ impl DynamicIslandApp {
         if notify {
             self.show_toast("Buscando dados no MEE6...", 55.0);
         }
-        self.sync_rx = Some(mee6_api::start(guild, query, hint));
+        self.sync_rx = Some(mee6_api::start(guild, query, hint, !notify));
     }
 
     fn enter_studio_mode(&mut self, ctx: &egui::Context) {
@@ -511,9 +520,6 @@ impl DynamicIslandApp {
                 sound::play_alert_sound(self.alert_sound);
             }
             if !self.confirm_message { self.show_toast("Hora de enviar uma mensagem no Discord", 100.0); }
-            if self.auto_sync_discord && self.sync_error.is_none() && self.is_connected() {
-                self.start_discord_sync(false);
-            }
         }
     }
 
@@ -1244,7 +1250,11 @@ impl DynamicIslandApp {
                         ui.add(egui::Label::new(RichText::new(&plan.username).size(15.5).strong().color(pal.fg)).truncate())
                             .on_hover_text(&plan.username);
                     });
-                    if let (Some(g), Some(r)) = (&self.connected_guild_name, self.connected_rank) {
+                    if self.waiting_for_mee6() {
+                        if ui.button(RichText::new("Dados salvos · em espera").size(10.0).color(pal.orange)).clicked() {
+                            self.active_tab = 2;
+                        }
+                    } else if let (Some(g), Some(r)) = (&self.connected_guild_name, self.connected_rank) {
                         egui::Frame::none()
                             .fill(Color32::from_rgba_unmultiplied(pal.green.r(), pal.green.g(), pal.green.b(), 28))
                             .rounding(Rounding::same(8.0))
@@ -1320,7 +1330,7 @@ impl DynamicIslandApp {
                     let painter = ui.painter();
                     painter.circle_filled(center, 14.0, pal.card_alt);
                     painter.circle_filled(center, 14.0, pal.accent.linear_multiply(0.22 * hover));
-                    let angle = if self.sync_rx.is_some() { ui.input(|i| i.time as f32) * 5.0 } else { hover * 0.4 };
+                    let angle = if self.sync_rx.is_some() && !self.waiting_for_mee6() { ui.input(|i| i.time as f32) * 5.0 } else { hover * 0.4 };
                     let end = angle - 0.4;
                     let color = if self.sync_rx.is_some() || button.hovered() { pal.accent } else { pal.fg };
                     let stroke = Stroke::new(1.6, color);
@@ -1587,7 +1597,9 @@ impl DynamicIslandApp {
         }
         ui.spacing_mut().item_spacing.y = 5.0;
         let connected = self.is_connected();
-        let (status, color) = if self.sync_rx.is_some() {
+        let (status, color) = if self.waiting_for_mee6() {
+            ("Em espera", pal.orange)
+        } else if self.sync_rx.is_some() {
             ("Sincronizando...", pal.accent)
         } else if self.sync_error.is_some() {
             ("Busca interrompida", pal.orange)
@@ -1607,7 +1619,7 @@ impl DynamicIslandApp {
         }
         if let Some(until) = self.retry_until.filter(|_| self.sync_rx.is_some()) {
             let seconds = until.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u64;
-            ui.label(RichText::new(format!("Pausa do MEE6 · retomando a busca em {seconds} s")).size(11.5).color(pal.sec));
+            ui.label(RichText::new(format!("Pausa do MEE6 · nova tentativa em {} min {:02} s", seconds / 60, seconds % 60)).size(11.5).color(pal.sec));
         } else if self.sync_rx.is_some() {
             ui.label(RichText::new(format!("Consultando a partir de #{}…", format_xp_number(self.searching as u64))).size(11.5).color(pal.sec));
         } else if connected && self.sync_error.is_none() {
@@ -1994,7 +2006,7 @@ impl eframe::App for DynamicIslandApp {
                 .show(ctx, |ui| {
                     self.ui_studio_mode(ctx, ui, pal, &plan, alert_active);
                 });
-            ctx.request_repaint_after(StdDuration::from_millis(if self.reminder.running() || self.sync_rx.is_some() { 16 } else { 60 }));
+            ctx.request_repaint_after(StdDuration::from_millis(if self.reminder.running() || (self.sync_rx.is_some() && !self.waiting_for_mee6()) { 16 } else { 60 }));
             return;
         }
 
@@ -2037,7 +2049,7 @@ impl eframe::App for DynamicIslandApp {
         if animating || self.reminder.warning() {
             ctx.request_repaint_after(StdDuration::from_millis(8));
         } else {
-            ctx.request_repaint_after(StdDuration::from_millis(if self.sync_rx.is_some() || self.reminder.running() { 24 } else { 40 }));
+            ctx.request_repaint_after(StdDuration::from_millis(if (self.sync_rx.is_some() && !self.waiting_for_mee6()) || self.reminder.running() { 24 } else { 40 }));
         }
     }
 }

@@ -23,7 +23,7 @@ A consulta usa o ranking público do MEE6, sem senha ou token. A busca percorre 
 
 **Para acelerar a busca**, use o comando `/rank` no Discord e preencha o campo opcional **Posição** antes de conectar. Por exemplo, para a posição #500.211, digite `500211`. O aplicativo consulta primeiro essa faixa e salva a posição encontrada para as próximas sincronizações.
 
-Sem uma posição conhecida, a primeira busca começa no topo e pode demorar em servidores grandes. A v3.3.0 verifica uma página primeiro e depois consulta até três páginas em paralelo. Ao localizar a conta, cancela as consultas pendentes. Se o serviço limitar os pedidos, o app desacelera e retoma o ritmo gradualmente.
+Sem uma posição conhecida, a primeira busca começa no topo e pode demorar em servidores grandes. O aplicativo verifica uma página primeiro e depois consulta até três páginas em paralelo. Ao localizar a conta, cancela as consultas pendentes. Se o serviço limitar os pedidos, o app desacelera e retoma o ritmo gradualmente.
 
 O cache local guarda as 16 combinações de conta e servidor consultadas com sucesso mais recentemente. Cada entrada contém uma chave derivada dos identificadores por SHA-256 e a posição. O app consulta os dados atuais no MEE6 a cada sincronização, sem salvar páginas do ranking. Uma posição digitada manualmente tem prioridade sobre o cache.
 
@@ -46,9 +46,15 @@ Abra **Ajustes → Lembrete** para escolher o modo. A escolha fica salva. Mudar 
 
 Nos últimos 10 segundos o timer pulsa em amarelo. Ao terminar, o alerta toca uma vez se o som estiver habilitado. Clique na contagem para pausar ou retomar. Para expandir a ilha, clique fora do timer. O lembrete não confirma se o MEE6 concedeu XP.
 
+### Menos consultas ao MEE6
+
+- O lembrete de mensagens não dispara consultas extras de XP.
+- A atualização automática consulta até três páginas próximas da última posição conhecida. Se a conta mudou de faixa, informe a posição do /rank ou inicie uma busca manual na aba **Servidor**.
+- A busca manual continua percorrendo o ranking público até encontrar o perfil ou chegar ao fim.
+
 ### Limite de consultas (HTTP 429)
 
-Se o MEE6 limitar a busca, aguarde a contagem regressiva. O app respeita o prazo informado pelo servidor e tenta novamente na mesma página, com uma consulta por vez. Se o servidor não indicar o prazo, o intervalo aumenta a cada tentativa. Após quatro novas tentativas sem sucesso, aguarde antes de sincronizar manualmente.
+O aplicativo mostra a espera em minutos e segundos e guarda o prazo mesmo se você fechar e reabrir a ilha. Durante a pausa, os dados exibidos podem estar desatualizados. Quando o prazo termina, a busca retoma gradualmente o ritmo de consultas. O MEE6 ainda pode impor novas pausas.
 
 ## Dados e compatibilidade
 

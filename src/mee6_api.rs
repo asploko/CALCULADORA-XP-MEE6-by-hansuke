@@ -202,11 +202,11 @@ pub struct Search {
     pub events: mpsc::Receiver<SyncEvent>,
     _cancel: mpsc::Sender<()>,
 }
-pub fn start(guild: String, user: String, hint: Option<usize>) -> Search {
+pub fn start(guild: String, user: String, hint: Option<usize>, automatic: bool) -> Search {
     let (tx, events) = mpsc::channel();
     let (_cancel, stop) = mpsc::channel();
     std::thread::spawn(move || {
-        let result = fetch_mee6_player(&guild, &user, hint, &tx, &stop);
+        let result = fetch_mee6_player(&guild, &user, hint, automatic, &tx, &stop);
         let _ = tx.send(SyncEvent::Finished(result));
     });
     Search { events, _cancel }
@@ -227,6 +227,29 @@ fn cooldown(attempt: usize, server: Option<u64>) -> Duration {
     Duration::from_secs(server.unwrap_or(fallback).max(5).saturating_add(1))
 }
 
+fn limit_file() -> Option<std::path::PathBuf> {
+    crate::config::config_path().map(|p| p.with_file_name("mee6-retry-until"))
+}
+
+fn saved_limit(path: &std::path::Path, now: i64) -> Option<Duration> {
+    let until = std::fs::read_to_string(path)
+        .ok()?
+        .trim()
+        .parse::<i64>()
+        .ok()?;
+    let remaining = until.checked_sub(now)?;
+    (remaining > 0).then(|| Duration::from_secs(remaining as u64))
+}
+
+fn blocked_until() -> Option<Instant> {
+    let now = Instant::now();
+    let memory = *BLOCKED_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
+    let saved = limit_file()
+        .and_then(|p| saved_limit(&p, chrono::Utc::now().timestamp()))
+        .and_then(|d| now.checked_add(d));
+    memory.max(saved).filter(|t| *t > now)
+}
+
 fn register_limit(attempt: usize, server: Option<u64>) -> Result<Instant, String> {
     let deadline = Instant::now()
         .checked_add(cooldown(attempt, server))
@@ -234,6 +257,19 @@ fn register_limit(attempt: usize, server: Option<u64>) -> Result<Instant, String
     let mut shared = BLOCKED_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
     let until = shared.map_or(deadline, |previous| previous.max(deadline));
     *shared = Some(until);
+    if let Some(path) = limit_file() {
+        let seconds = until
+            .saturating_duration_since(Instant::now())
+            .as_secs()
+            .saturating_add(1);
+        let expiry = chrono::Utc::now()
+            .timestamp()
+            .saturating_add_unsigned(seconds);
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+            let _ = std::fs::write(path, expiry.to_string());
+        }
+    }
     Ok(until)
 }
 
@@ -325,6 +361,7 @@ fn fetch_mee6_player(
     guild_input: &str,
     user_query: &str,
     hint: Option<usize>,
+    automatic: bool,
     tx: &mpsc::Sender<SyncEvent>,
     stop: &mpsc::Receiver<()>,
 ) -> Result<Mee6SyncData, String> {
@@ -335,7 +372,12 @@ fn fetch_mee6_player(
     }
     let _runtime = Runtime::init().map_err(|_| "Não foi possível iniciar a rede do Windows.")?;
     let client = Client::new().map_err(|_| "Não foi possível iniciar o cliente HTTP.")?;
-    let mut pages = search_pages(hint).enumerate().peekable();
+    // Never let a stale rank turn a background refresh into a full guild scan.
+    let nearby_only = automatic && hint.is_some();
+    let mut pages = search_pages(hint)
+        .take(if nearby_only { 3 } else { usize::MAX })
+        .enumerate()
+        .peekable();
     let mut first_ids = std::collections::HashSet::new();
     let mut end = usize::MAX;
     let mut pace = Pace {
@@ -346,11 +388,10 @@ fn fetch_mee6_player(
     let mut retries = std::collections::VecDeque::new();
     let mut next = Instant::now();
     let mut probing = true;
-    let mut limited = false;
-    let previous = *BLOCKED_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
+    let previous = blocked_until();
     if let Some(until) = previous.filter(|t| *t > next) {
         next = until;
-        limited = true;
+        pace.slow_down();
         tx.send(SyncEvent::Retry(until))
             .map_err(|_| "Busca cancelada")?;
     }
@@ -360,8 +401,12 @@ fn fetch_mee6_player(
         if pending.is_empty() && next > Instant::now() {
             pause(stop, next.saturating_duration_since(Instant::now()))?;
         }
-        let limit = if probing || limited { 1 } else { pace.limit };
-        if pending.len() < limit && Instant::now() >= next {
+        let limit = if probing { 1 } else { pace.limit };
+        // Process completed requests before sending more, especially a 429 or a hit.
+        if pending.len() < limit
+            && Instant::now() >= next
+            && !pending.iter().any(|(_, _, r)| r.ready())
+        {
             let job = retries.pop_front().or_else(|| {
                 while let Some(&(idx, page)) = pages.peek() {
                     if page >= end && (hint.is_none() || idx >= 3) {
@@ -384,13 +429,7 @@ fn fetch_mee6_player(
                     .map_err(|_| "Não foi possível consultar o MEE6.")?;
                 pending.push((page, attempt, request));
                 next = Instant::now()
-                    + Duration::from_millis(if limited {
-                        2000
-                    } else if limit == 1 && !probing {
-                        1000
-                    } else {
-                        500
-                    });
+                    + Duration::from_millis(if limit == 1 && !probing { 1000 } else { 500 });
             } else if pending.is_empty() {
                 break;
             }
@@ -425,7 +464,7 @@ fn fetch_mee6_player(
                     "O MEE6 continua limitando as consultas. Aguarde antes de sincronizar.".into(),
                 );
             }
-            limited = true;
+            pace.slow_down();
             next = next.max(until);
             retries.push_front((page, attempt + 1));
             tx.send(SyncEvent::Retry(next))
@@ -482,12 +521,27 @@ fn fetch_mee6_player(
             retries.retain(|(p, _)| *p < end);
         }
     }
+    if nearby_only {
+        return Err("Posição desatualizada. Informe o /rank ou clique em Sincronizar para buscar no ranking.".into());
+    }
     Err("Usuário ausente no ranking público. Confira o servidor e o nome ou ID.".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_pause_expires_without_resetting() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pause");
+        std::fs::write(&file, "1550").unwrap();
+        assert_eq!(saved_limit(&file, 1000), Some(Duration::from_secs(550)));
+        assert_eq!(saved_limit(&file, 1500), Some(Duration::from_secs(50)));
+        assert_eq!(saved_limit(&file, 1550), None);
+        std::fs::write(&file, "invalid").unwrap();
+        assert_eq!(saved_limit(&file, 1000), None);
+    }
 
     #[test]
     fn long_retry_after_and_backoff() {

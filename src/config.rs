@@ -92,7 +92,7 @@ impl Default for IslandConfig {
     }
 }
 
-fn config_path() -> Option<PathBuf> {
+pub(crate) fn config_path() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|base| {
         PathBuf::from(base)
             .join("MEE6-Dynamic-Island-by-hansuke")
