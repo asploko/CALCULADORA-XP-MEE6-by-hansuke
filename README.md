@@ -4,6 +4,14 @@ Acompanhe seu nível no Discord e veja quanto falta para a próxima meta em uma 
 
 **[Baixar para Windows x64](https://github.com/ASPLOKO/MEE6-Dynamic-Insland-by-hansuke/releases/latest/download/MEE6-Dynamic-Insland-by-hansuke.exe)** · [Histórico de versões](https://github.com/ASPLOKO/MEE6-Dynamic-Insland-by-hansuke/releases)
 
+## Atualizações do aplicativo
+
+**Usa a v3.1.1 ou anterior?** Feche o aplicativo e substitua o executável pelo download acima. Essa primeira atualização é manual. Mantenha o aplicativo em uma pasta na qual você possa gravar arquivos.
+
+A partir da v3.2.0, o app consulta a release estável mais recente do GitHub ao iniciar e a cada três horas. Quando há uma versão mais recente, uma seta aparece na cápsula. Abra a ilha ou o painel completo e clique em **Atualizar agora**. O botão circular ao lado do perfil continua sincronizando apenas o XP.
+
+O app baixa o executável oficial, confere o tamanho e o SHA-256 informado pelo GitHub, salva os ajustes pendentes e reinicia no mesmo caminho. Uma cópia da versão anterior fica ao lado do executável com a extensão .bak. Se o Windows impedir o início do novo processo, o app tenta restaurar a cópia anterior. Se houver erro, tente novamente ou use o link do GitHub.
+
 ## Primeiros passos
 
 1. Feche a versão anterior e abra o executável. Não precisa instalar.

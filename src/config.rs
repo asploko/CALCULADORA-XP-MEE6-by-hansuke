@@ -106,12 +106,15 @@ pub fn load_config() -> IslandConfig {
     }
 }
 
-pub fn save_config(cfg: &IslandConfig) {
-    let Some(path) = config_path() else { return };
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::write(path, serialize_ini(cfg));
+pub fn save_config(cfg: &IslandConfig) -> std::io::Result<()> {
+    use std::io::Write;
+    let path = config_path().ok_or(std::io::ErrorKind::NotFound)?;
+    let parent = path.parent().ok_or(std::io::ErrorKind::NotFound)?;
+    fs::create_dir_all(parent)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(serialize_ini(cfg).as_bytes())?;
+    file.persist(path)?;
+    Ok(())
 }
 
 fn lang_id(l: Lang) -> &'static str {

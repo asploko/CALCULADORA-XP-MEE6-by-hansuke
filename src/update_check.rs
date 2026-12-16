@@ -1,60 +1,137 @@
-//! Silent background GitHub Releases update checker using native Windows WinHttp.
+//! Updates are fetched only from the stable release of the official repository.
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+    process::Command,
+};
+use tempfile::NamedTempFile;
 
 pub const RELEASES_URL: &str =
     "https://github.com/asploko/MEE6-Dynamic-Insland-by-hansuke/releases/latest";
+const REPO: &str = "asploko/MEE6-Dynamic-Insland-by-hansuke";
+const EXE: &str = "MEE6-Dynamic-Insland-by-hansuke.exe";
 
-/// Compare semver strings like `"3.1.0"` vs `"3.0.0"`. Returns true if `latest > current`.
-pub fn is_newer_version(latest: &str, current: &str) -> bool {
-    let parse = |s: &str| -> (u32, u32, u32) {
-        let clean = s.trim().trim_start_matches(['v', 'V']);
-        let mut parts = clean.split('.');
-        let a = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-        let b = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-        let c = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-        (a, b, c)
-    };
-    parse(latest) > parse(current)
+#[derive(Clone)]
+pub struct Release {
+    pub tag: String,
+    size: usize,
+    digest: String,
 }
 
-/// Extract `"tag_name":"vX.Y.Z"` from GitHub Releases JSON without pulling in serde_json.
-pub fn extract_tag_name(json: &str) -> Option<String> {
-    let key = "\"tag_name\"";
-    let idx = json.find(key)?;
-    let rest = &json[idx + key.len()..];
-    let colon = rest.find(':')?;
-    let after_colon = rest[colon + 1..].trim_start();
-    let stripped = after_colon.strip_prefix('"')?;
-    let end = stripped.find('"')?;
-    Some(stripped[..end].to_string())
+fn version(s: &str) -> Option<[u32; 3]> {
+    let mut parts = s.strip_prefix('v').unwrap_or(s).split('.');
+    let mut result = [0; 3];
+    for item in &mut result {
+        let part = parts.next()?;
+        if !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *item = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(result)
 }
 
-/// Fetch latest release tag from GitHub API and return `Some(tag)` if newer than `current_version`.
-#[cfg(target_os = "windows")]
-pub fn check_latest_release(current_version: &str) -> Option<String> {
-    let body = winhttp_get(
+fn parse_release(json: &[u8], current: &str) -> Option<Release> {
+    let data: serde_json::Value = serde_json::from_slice(json).ok()?;
+    if data["draft"] != false || data["prerelease"] != false {
+        return None;
+    }
+    let tag = data["tag_name"].as_str()?;
+    if version(tag)? <= version(current)? {
+        return None;
+    }
+    let asset = data["assets"]
+        .as_array()?
+        .iter()
+        .find(|a| a["name"] == EXE && a["state"] == "uploaded")?;
+    let size = usize::try_from(asset["size"].as_u64()?).ok()?;
+    let digest = asset["digest"].as_str()?.strip_prefix("sha256:")?;
+    if !(1..=64 * 1024 * 1024).contains(&size)
+        || digest.len() != 64
+        || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some(Release {
+        tag: tag.to_owned(),
+        size,
+        digest: digest.to_ascii_lowercase(),
+    })
+}
+
+pub fn check_latest_release(current: &str) -> Option<Release> {
+    let data = winhttp_get(
         "api.github.com",
-        "/repos/asploko/MEE6-Dynamic-Insland-by-hansuke/releases/latest",
+        &format!("/repos/{REPO}/releases/latest"),
+        1024 * 1024,
     )?;
-    let tag = extract_tag_name(&body)?;
-    if is_newer_version(&tag, current_version) {
-        Some(tag)
-    } else {
-        None
+    parse_release(&data, current)
+}
+
+fn verified(data: &[u8], release: &Release) -> bool {
+    data.len() == release.size
+        && data.starts_with(b"MZ")
+        && format!("{:x}", Sha256::digest(data)) == release.digest
+}
+
+pub fn download(release: &Release) -> Result<NamedTempFile, &'static str> {
+    let path = format!("/{REPO}/releases/download/{}/{EXE}", release.tag);
+    let data = winhttp_get("github.com", &path, release.size).ok_or("Falha no download")?;
+    if !verified(&data, release) {
+        return Err("Arquivo não passou na verificação");
+    }
+    let exe = std::env::current_exe().map_err(|_| "Caminho do app indisponível")?;
+    let dir = exe.parent().ok_or("Pasta do app indisponível")?;
+    let mut staged = NamedTempFile::new_in(dir).map_err(|_| "Sem acesso à pasta do app")?;
+    staged
+        .write_all(&data)
+        .and_then(|_| staged.as_file().sync_all())
+        .map_err(|_| "Falha ao salvar o arquivo")?;
+    Ok(staged)
+}
+
+pub fn install(staged: NamedTempFile) -> io::Result<()> {
+    replace(&std::env::current_exe()?, staged, |path| {
+        Command::new(path).spawn().map(|_| ())
+    })
+}
+
+fn replace(
+    exe: &Path,
+    staged: NamedTempFile,
+    start: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let backup = exe.with_extension(concat!("v", env!("CARGO_PKG_VERSION"), ".bak"));
+    if backup.try_exists()? {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    // Windows permits renaming a running image, but not overwriting its contents.
+    fs::rename(exe, &backup)?;
+    match staged.persist_noclobber(exe) {
+        Err(err) => {
+            fs::rename(backup, exe)?;
+            Err(err.error)
+        }
+        Ok(file) => {
+            drop(file);
+            if let Err(err) = start(exe) {
+                fs::rename(backup, exe)?;
+                return Err(err);
+            }
+            Ok(())
+        }
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn check_latest_release(_current_version: &str) -> Option<String> {
-    None
-}
-
 #[cfg(target_os = "windows")]
-fn winhttp_get(host: &str, path: &str) -> Option<String> {
+fn winhttp_get(host: &str, path: &str, limit: usize) -> Option<Vec<u8>> {
     use windows::core::PCWSTR;
     use windows::Win32::Networking::WinHttp::{
-        WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-        WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-        WINHTTP_FLAG_SECURE,
+        WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+        WinHttpQueryDataAvailable, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
     };
 
     let to_wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
@@ -74,6 +151,9 @@ fn winhttp_get(host: &str, path: &str) -> Option<String> {
         if session.is_null() {
             return None;
         }
+        let _ = windows::Win32::Networking::WinHttp::WinHttpSetTimeouts(
+            session, 10000, 10000, 15000, 45000,
+        );
         let conn = WinHttpConnect(session, PCWSTR(host_w.as_ptr()), 443, 0);
         if conn.is_null() {
             let _ = WinHttpCloseHandle(session);
@@ -106,14 +186,20 @@ fn winhttp_get(host: &str, path: &str) -> Option<String> {
                 }
                 let mut chunk = vec![0u8; avail.min(8192) as usize];
                 let mut read: u32 = 0;
-                if WinHttpReadData(req, chunk.as_mut_ptr() as *mut _, chunk.len() as u32, &mut read)
-                    .is_err()
+                if WinHttpReadData(
+                    req,
+                    chunk.as_mut_ptr() as *mut _,
+                    chunk.len() as u32,
+                    &mut read,
+                )
+                .is_err()
                     || read == 0
                 {
                     break;
                 }
                 body.extend_from_slice(&chunk[..read as usize]);
-                if body.len() > 65_536 {
+                if body.len() > limit {
+                    body.clear();
                     break;
                 }
             }
@@ -126,7 +212,7 @@ fn winhttp_get(host: &str, path: &str) -> Option<String> {
         if body.is_empty() {
             None
         } else {
-            String::from_utf8(body).ok()
+            Some(body)
         }
     }
 }
@@ -134,13 +220,49 @@ fn winhttp_get(host: &str, path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stable_release_only_and_integrity() {
+        let bytes = b"MZexample";
+        let mut json = serde_json::json!({"draft":false,"prerelease":false,"tag_name":"v3.10.0",
+            "assets":[{"name":EXE,"state":"uploaded","size":bytes.len(),"digest":format!("sha256:{:x}",Sha256::digest(bytes))}]});
+        let parse = |j: &serde_json::Value| parse_release(j.to_string().as_bytes(), "3.2.0");
+        let release = parse(&json).unwrap();
+        assert!(verified(bytes, &release));
+        assert!(!verified(b"MZexamplE", &release));
+        assert!(!verified(b"MZ", &release));
+        for tag in ["v3.2.0", "v3.1.1", "v4.0.0-beta", "v4.0.0/other"] {
+            json["tag_name"] = tag.into();
+            assert!(parse(&json).is_none());
+        }
+        json["tag_name"] = "v4.0.0".into();
+        json["prerelease"] = true.into();
+        assert!(parse(&json).is_none());
+        json["prerelease"] = false.into();
+        json["assets"][0]["digest"] = serde_json::Value::Null;
+        assert!(parse(&json).is_none());
+    }
 
     #[test]
-    fn test_version_compare_and_tag_parse() {
-        assert!(is_newer_version("v3.1.0", "3.0.0"));
-        assert!(!is_newer_version("v3.0.0", "3.0.0"));
-        assert!(!is_newer_version("v2.9.9", "3.0.0"));
-        let sample = r#"{"id":1,"tag_name":"v3.2.0","name":"Release"}"#;
-        assert_eq!(extract_tag_name(sample).as_deref(), Some("v3.2.0"));
+    fn rollback_and_preserve_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("custom.exe");
+        let cfg = dir.path().join("settings.ini");
+        fs::write(&exe, b"old").unwrap();
+        fs::write(&cfg, b"settings").unwrap();
+        for fail in [true, false] {
+            let mut next = NamedTempFile::new_in(dir.path()).unwrap();
+            next.write_all(b"new").unwrap();
+            let result = replace(&exe, next, |p| {
+                assert_eq!(fs::read(p)?, b"new");
+                if fail {
+                    Err(io::ErrorKind::PermissionDenied.into())
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(result.is_err(), fail);
+            assert_eq!(fs::read(&exe).unwrap(), if fail { b"old" } else { b"new" });
+            assert_eq!(fs::read(&cfg).unwrap(), b"settings");
+        }
     }
 }

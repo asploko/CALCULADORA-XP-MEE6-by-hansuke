@@ -126,8 +126,11 @@ pub struct DynamicIslandApp {
     // Toast & Update checker
     toast_text: Option<String>,
     toast_until: Option<Instant>,
-    update_rx: Option<Receiver<Option<String>>>,
-    available_update: Option<String>,
+    update_rx: Option<Receiver<Option<update_check::Release>>>,
+    available_update: Option<update_check::Release>,
+    next_check: Instant,
+    download_rx: Option<Receiver<Result<tempfile::NamedTempFile, &'static str>>>,
+    update_error: Option<&'static str>,
     config_dirty_since: Option<Instant>,
 }
 
@@ -148,12 +151,6 @@ impl DynamicIslandApp {
         } else {
             (fallback_date.day(), fallback_date.month(), fallback_date.year())
         };
-
-        let (utx, urx) = mpsc::channel();
-        thread::spawn(move || {
-            let latest = update_check::check_latest_release(env!("CARGO_PKG_VERSION"));
-            let _ = utx.send(latest);
-        });
 
         let now_inst = Instant::now();
         startup::set_run_on_startup(cfg.run_on_startup);
@@ -234,7 +231,10 @@ impl DynamicIslandApp {
                 "Conecte seu servidor MEE6!".to_string()
             }),
             toast_until: Some(now_inst + StdDuration::from_secs(3)),
-            update_rx: Some(urx),
+            update_rx: None,
+            next_check: now_inst,
+            download_rx: None,
+            update_error: None,
             available_update: None,
             config_dirty_since: None,
         };
@@ -323,7 +323,6 @@ impl DynamicIslandApp {
         if !should {
             return;
         }
-        self.config_dirty_since = None;
         let mut cfg = IslandConfig::default();
         cfg.lang = self.lang;
         cfg.island_theme = self.island_theme;
@@ -352,7 +351,11 @@ impl DynamicIslandApp {
         cfg.deadline_minute = self.deadline_minute;
         cfg.daily_hours = self.daily_hours;
         cfg.milestones = self.milestones.clone();
-        save_config(&cfg);
+        if save_config(&cfg).is_ok() {
+            self.config_dirty_since = None;
+        } else {
+            self.config_dirty_since = Some(Instant::now());
+        }
     }
 
     fn build_plan(&self) -> XPPlan {
@@ -472,14 +475,76 @@ impl DynamicIslandApp {
             self.start_discord_sync(false);
         }
 
+    }
+
+    fn poll_updates(&mut self, ctx: &egui::Context) {
+        if self.update_rx.is_none() && self.download_rx.is_none() && Instant::now() >= self.next_check {
+            self.next_check = Instant::now() + StdDuration::from_secs(3 * 3600);
+            let (tx, rx) = mpsc::channel();
+            self.update_rx = Some(rx);
+            thread::spawn(move || {
+                let _ = tx.send(update_check::check_latest_release(env!("CARGO_PKG_VERSION")));
+            });
+        }
         if let Some(rx) = &self.update_rx {
             if let Ok(info) = rx.try_recv() {
                 self.update_rx = None;
-                if let Some(tag) = info {
-                    self.available_update = Some(tag);
+                if let Some(release) = info {
+                    if self.available_update.as_ref().map(|r| &r.tag) != Some(&release.tag) {
+                        self.show_toast(format!("Atualização {} disponível", release.tag), 30.0);
+                        self.update_error = None;
+                    }
+                    self.available_update = Some(release);
                 }
             }
         }
+        if let Some(rx) = &self.download_rx {
+            let result = match rx.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => Err("Download interrompido"),
+            };
+            self.download_rx = None;
+            let installed = result.and_then(|file| {
+                self.flush_config_if_needed(true);
+                if self.config_dirty_since.is_some() { return Err("Falha ao salvar ajustes"); }
+                update_check::install(file).map_err(|_| "Falha ao instalar")
+            });
+            match installed {
+                Ok(()) => ctx.send_viewport_cmd(ViewportCommand::Close),
+                Err(reason) => self.update_error = Some(reason),
+            }
+        }
+    }
+
+    fn update_banner(&mut self, ui: &mut Ui, pal: IslandPalette) {
+        let Some(release) = self.available_update.as_ref() else { return };
+        ui.horizontal(|ui| {
+            let busy = self.download_rx.is_some();
+            let caption = if busy { "Baixando e verificando...".to_owned() }
+                else if let Some(reason) = self.update_error { reason.to_owned() }
+                else { format!("Versão {} disponível", release.tag) };
+            ui.label(RichText::new(caption).size(11.5).color(if self.update_error.is_some() { pal.orange } else { pal.fg }));
+            if self.update_error.is_some() {
+                ui.hyperlink_to("GitHub", update_check::RELEASES_URL);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if busy {
+                    ui.spinner();
+                } else {
+                    let text = if self.update_error.is_some() { "Tentar novamente" } else { "Atualizar agora" };
+                    let button = egui::Button::new(RichText::new(text).size(11.5).strong().color(if pal.is_light { Color32::WHITE } else { pal.bg }))
+                        .fill(pal.accent).rounding(9.0).min_size(Vec2::new(115.0, 24.0));
+                    if ui.add(button).on_hover_text("Baixar, verificar e reiniciar o aplicativo").clicked() {
+                        let release = release.clone();
+                        let (tx, rx) = mpsc::channel();
+                        self.download_rx = Some(rx);
+                        self.update_error = None;
+                        thread::spawn(move || { let _ = tx.send(update_check::download(&release)); });
+                    }
+                }
+            });
+        });
     }
 
     fn copy_discord_text(&mut self, plan: &XPPlan) {
@@ -599,12 +664,13 @@ impl DynamicIslandApp {
             .map(|t| Instant::now() < t)
             .unwrap_or(false);
         if self.expanded {
-            match self.active_tab {
+            let (w, h) = match self.active_tab {
                 0 => (504.0, 214.0), // Live XP & Meta rápida
                 1 => (504.0, 302.0), // Previsões & Cronograma
                 2 => (504.0, if self.sync_error.is_some() { 332.0 } else { 304.0 }), // Conectar Servidor MEE6
                 _ => (504.0, 314.0), // Aparência & Sistema
-            }
+            };
+            (w, h + if self.available_update.is_some() { 31.0 } else { 0.0 })
         } else if has_toast {
             (324.0, 40.0)
         } else {
@@ -905,6 +971,14 @@ impl DynamicIslandApp {
         );
         self.paint_spectrum(painter, spec_rect, accent, self.timer_running || self.sync_busy || alert_active);
 
+        if self.available_update.is_some() {
+            let c = Pos2::new(rect.right() - 15.0, rect.center().y);
+            painter.circle_filled(c, 8.0, pal.accent);
+            let ink = Stroke::new(1.5, if pal.is_light { Color32::WHITE } else { pal.bg });
+            painter.line_segment([c - Vec2::Y * 4.0, c + Vec2::Y * 3.0], ink);
+            painter.add(egui::Shape::line(vec![c + Vec2::new(-3.5,0.0), c + Vec2::new(0.0,3.5), c + Vec2::new(3.5,0.0)], ink));
+            return;
+        }
         let dot_col = if self.is_connected() || alert_active {
             pal.green
         } else {
@@ -1001,6 +1075,7 @@ impl DynamicIslandApp {
         child_ui.add_space(7.0);
         child_ui.separator();
         child_ui.add_space(6.0);
+        self.update_banner(&mut child_ui, pal);
         let distance = (self.physics.tab_pos.value - self.active_tab as f32).abs().min(1.0);
         child_ui.set_opacity(fade * (1.0 - 0.75 * distance));
 
@@ -1567,15 +1642,6 @@ impl DynamicIslandApp {
             }
         });
         if changed { self.mark_config_dirty(); }
-        if let Some(tag) = &self.available_update {
-            ui.add_space(3.0);
-            ui.hyperlink_to(
-                RichText::new(format!("⬆ Nova versão {tag} disponível no GitHub"))
-                    .size(10.8)
-                    .color(pal.green),
-                update_check::RELEASES_URL,
-            );
-        }
     }
 
     /// Modo Interface Maior — tudo visível lado a lado, sempre no topo, 1 clique p/ voltar à Ilha
@@ -1640,6 +1706,7 @@ impl DynamicIslandApp {
         }
 
         root.add_space(10.0);
+        self.update_banner(&mut root, pal);
 
         egui::ScrollArea::both().auto_shrink([false, false]).show(&mut root, |root| {
             root.set_min_width(900.0);
@@ -1724,6 +1791,7 @@ impl eframe::App for DynamicIslandApp {
 
         self.position_window(ctx);
         self.poll_background(ctx);
+        self.poll_updates(ctx);
         self.tick_cooldown(dt);
         self.flush_config_if_needed(false);
 
