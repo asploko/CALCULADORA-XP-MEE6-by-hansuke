@@ -6,6 +6,7 @@ mod island_app;
 mod island_theme;
 mod math;
 mod mee6_api;
+mod mee6_http;
 mod ocr;
 mod renderer;
 mod sound;

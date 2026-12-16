@@ -23,7 +23,11 @@ A consulta usa o ranking público do MEE6, sem senha ou token. A busca percorre 
 
 **Para acelerar a busca**, use o comando `/rank` no Discord e preencha o campo opcional **Posição** antes de conectar. Por exemplo, para a posição #500.211, digite `500211`. O aplicativo consulta primeiro essa faixa e salva a posição encontrada para as próximas sincronizações.
 
-Sem essa informação, a primeira busca começa no topo e pode demorar em servidores grandes. Acompanhe o progresso na aba **Servidor** ou clique em **Cancelar**. Se sua conta não aparecer, confira o servidor, a visibilidade do ranking e seu ID.
+Sem uma posição conhecida, a primeira busca começa no topo e pode demorar em servidores grandes. A v3.3.0 verifica uma página primeiro e depois consulta até três páginas em paralelo. Ao localizar a conta, cancela as consultas pendentes. Se o serviço limitar os pedidos, o app desacelera e retoma o ritmo gradualmente.
+
+O cache local guarda as 16 combinações de conta e servidor consultadas com sucesso mais recentemente. Cada entrada contém uma chave derivada dos identificadores por SHA-256 e a posição. O app consulta os dados atuais no MEE6 a cada sincronização, sem salvar páginas do ranking. Uma posição digitada manualmente tem prioridade sobre o cache.
+
+Acompanhe o progresso na aba **Servidor** ou clique em **Cancelar**. Se sua conta não aparecer, confira o servidor, a visibilidade do ranking e seu ID.
 
 ## Como usar
 
