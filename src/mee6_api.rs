@@ -15,6 +15,7 @@ use crate::ocr::make_circular_avatar;
 
 #[derive(Debug, Clone)]
 pub struct Mee6SyncData {
+    pub user_id: String,
     pub guild_name: String,
     pub username: String,
     pub level: u32,
@@ -507,6 +508,7 @@ fn fetch_mee6_player(
                     .take()
                     .map(|g| g.name)
                     .unwrap_or_else(|| format!("Servidor {guild_id}")),
+                user_id: p.id.to_owned(),
                 username: p.username.to_string(),
                 level: p.level,
                 current_xp: p.detailed_xp[0],

@@ -8,6 +8,7 @@ mod math;
 mod mee6_api;
 mod mee6_http;
 mod ocr;
+mod progress;
 mod renderer;
 mod sound;
 mod spring;

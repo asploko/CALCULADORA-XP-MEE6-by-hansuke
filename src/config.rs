@@ -30,6 +30,7 @@ pub struct IslandConfig {
     pub run_on_startup: bool,
     pub island_opacity: f32,
     pub discord_guild_id: String,
+    pub progress: crate::progress::Progress,
     pub rank_cache: crate::mee6_api::RankCache,
     pub rank_hint: Option<usize>,
     pub discord_user_query: String,
@@ -69,6 +70,7 @@ impl Default for IslandConfig {
             run_on_startup: true,
             island_opacity: 0.96,
             discord_guild_id: String::new(),
+            progress: Default::default(),
             rank_cache: Default::default(),
             rank_hint: None,
             discord_user_query: String::new(),
@@ -236,6 +238,9 @@ fn serialize_ini(cfg: &IslandConfig) -> String {
     out.push_str(&format!("run_on_startup={}\n", cfg.run_on_startup));
     out.push_str(&format!("island_opacity={:.2}\n", cfg.island_opacity));
     out.push_str(&format!("discord_guild_id={}\n", cfg.discord_guild_id.replace(['\r', '\n'], "")));
+    if let Ok(json) = serde_json::to_string(&cfg.progress) {
+        out.push_str(&format!("progress={json}\n"));
+    }
     cfg.rank_cache.save(&mut out);
     if let Some(rank) = cfg.rank_hint {
         out.push_str(&format!("rank_hint={rank}\n"));
@@ -291,6 +296,7 @@ fn parse_ini(text: &str) -> IslandConfig {
             "run_on_startup" => if let Ok(b) = v.parse::<bool>() { cfg.run_on_startup = b; },
             "island_opacity" => if let Ok(f) = v.parse::<f32>() { cfg.island_opacity = f.clamp(0.70, 1.0); },
             "discord_guild_id" => cfg.discord_guild_id = v.to_string(),
+            "progress" => cfg.progress = serde_json::from_str(v).unwrap_or_default(),
             "rank_cache" => cfg.rank_cache.load(v),
             "rank_hint" => cfg.rank_hint = crate::mee6_api::rank_hint(v),
             "discord_user_query" => cfg.discord_user_query = v.to_string(),
@@ -329,6 +335,11 @@ fn parse_ini(text: &str) -> IslandConfig {
     if !has_ms_key && cfg.milestones.is_empty() {
         cfg.milestones = IslandConfig::default().milestones;
     }
+    cfg.progress.active = cfg.progress.active.filter(|&i| {
+        cfg.progress.profiles.get(i).is_some_and(|p| {
+            crate::mee6_api::extract_guild_id(&cfg.discord_guild_id).as_deref() == Some(p.guild.as_str())
+        })
+    });
     cfg
 }
 
@@ -337,11 +348,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_progress_defaults_and_invalid_selection() {
+        let old = parse_ini("target_level=20");
+        assert_eq!(old.progress.size, 1);
+        assert!(!old.progress.game);
+        assert!(parse_ini(r#"progress={"active":55}"#).progress.active.is_none());
+    }
+
+    #[test]
     fn test_island_config_roundtrip() {
         let mut cfg = IslandConfig::default();
         cfg.island_theme = IslandTheme::Nord;
         cfg.island_shape = IslandShape::Notch;
         cfg.anim_style = AnimStyle::Snappy;
+        cfg.progress.size = 2;
+        cfg.progress.game = true;
+        cfg.progress.month = true;
         cfg.rank_cache.remember("123456789012345678", "@Example", 510123);
         cfg.confirm_message = true;
         cfg.rank_hint = Some(510123);
@@ -350,6 +372,8 @@ mod tests {
         assert_eq!(parsed.island_theme, IslandTheme::Nord);
         assert_eq!(parsed.island_shape, IslandShape::Notch);
         assert_eq!(parsed.anim_style, AnimStyle::Snappy);
+        assert_eq!(parsed.progress.size, 2);
+        assert!(parsed.progress.game && parsed.progress.month);
         assert_eq!(parsed.rank_cache.lookup("123456789012345678", "example"), Some(510123));
         assert!(parsed.confirm_message);
         assert!(parse_ini("").confirm_message);

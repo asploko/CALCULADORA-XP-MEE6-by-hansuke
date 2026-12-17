@@ -8,7 +8,7 @@ Acompanhe seu nível no Discord e veja quanto falta para a próxima meta em uma 
 
 **Usa a v3.1.1 ou anterior?** Feche o aplicativo e substitua o executável pelo download acima. Essa primeira atualização é manual. Mantenha o aplicativo em uma pasta na qual você possa gravar arquivos.
 
-A partir da v3.2.0, o app consulta a release estável mais recente do GitHub ao iniciar e a cada três horas. Quando há uma versão mais recente, uma seta aparece na cápsula. Abra a ilha ou o painel completo e clique em **Atualizar agora**. O botão circular ao lado do perfil continua sincronizando apenas o XP.
+A partir da v3.2.0, o app consulta a release estável mais recente do GitHub ao iniciar. A partir da v3.4.4, a consulta se repete a cada 5 minutos. Da v3.2.0 à v3.4.3, o intervalo é de 3 horas. Quando há uma versão mais recente, uma seta aparece na cápsula. Abra a ilha ou o painel completo e clique em **Atualizar agora**. O botão circular ao lado do perfil continua sincronizando apenas o XP.
 
 O app baixa o executável oficial, confere o tamanho e o SHA-256 informado pelo GitHub, salva os ajustes pendentes e reinicia no mesmo caminho. Uma cópia da versão anterior fica ao lado do executável com a extensão .bak. Se o Windows impedir o início do novo processo, o app tenta restaurar a cópia anterior. Se houver erro, tente novamente ou use o link do GitHub.
 
@@ -31,18 +31,26 @@ Acompanhe o progresso na aba **Servidor** ou clique em **Cancelar**. Se sua cont
 
 ## Como usar
 
-- **Ao vivo** mostra avatar, posição, XP e progresso. Copie o resumo para o Discord ou ligue o lembrete de mensagens.
-- **Previsões** compara cenários de 15, 20 e 25 XP por mensagem. Estime o tempo total, as horas por dia ou o prazo.
-- **Ajustes** reúne oito temas, formatos, animações, sons e opções de inicialização com o Windows.
+- **Ao vivo** mostra avatar, posição, XP e progresso. Inicie ou cancele o lembrete de mensagens. Quando uma sincronização detectar que você subiu de nível, a ilha mostra um aviso animado.
+- **Previsões** compara cenários de 15, 20 e 25 XP por mensagem. Estime o tempo total, as horas por dia ou o prazo. Use **Copiar resumo** ou **Copiar imagem** para compartilhar no Discord.
+- **Ajustes** reúne oito temas, formatos, animações, sons e opções de inicialização com o Windows. Escolha o tamanho compacto, médio ou grande. O **Modo jogo** usa o sinal de tela cheia do Windows para ocultar a ilha e restaurá-la ao sair. Também pode detectar vídeos e apresentações. O painel completo permanece visível.
+- **Servidor** salva os perfis sincronizados. Clique em **+ Novo** para adicionar um servidor e use as setas para alternar entre os perfis. A troca encerra a sessão e cancela o lembrete atual.
+- **Progresso** permite ajustar a meta diária de cada perfil (inicialmente 1.000 XP), ver os ganhos em 7 ou 30 dias e acompanhar a sessão desde a primeira sincronização. O tempo indica quanto tempo o perfil ficou aberto.
 - **Posição livre** permite arrastar a cápsula ou a barra superior da ilha aberta. A posição fica salva no monitor principal.
 - **Painel completo** abre pela seta no topo. Use a roda do mouse para alternar abas no modo compacto.
+
+### Histórico e previsão pessoal
+
+A primeira leitura de cada dia local estabelece a base. Os ganhos anteriores a ela não podem ser separados dos ganhos do dia anterior. O gráfico usa as diferenças positivas entre sincronizações, inclusive quando você muda de nível. Um traço indica um dia sem leitura.
+
+A previsão pessoal usa a média dos sete dias anteriores, a partir do primeiro registro. Dias sem leitura nesse intervalo contam como zero. A estimativa aparece após o primeiro dia com ganhos registrados. O histórico fica no arquivo de configurações, separado por servidor e conta, com até 30 dias por perfil.
 
 ### Lembrete de mensagens
 
 Abra **Ajustes → Lembrete** para escolher o modo. A escolha fica salva. Mudar de modo interrompe o ciclo atual.
 
 - **Automático** — Clique em **▶ 01:10** na aba Ao vivo. O timer reinicia a cada 70 segundos.
-- **Confirmado** (padrão para quem ainda não salvou uma preferência) — Após enviar uma mensagem no Discord, clique em **Enviei mensagem** no centro da ilha recolhida ou em **Ao vivo** para iniciar 60 segundos. Quando o tempo acabar, o botão fica verde e aguarda sua próxima confirmação. O aplicativo não lê suas mensagens.
+- **Confirmado** (padrão para quem ainda não salvou uma preferência) — Após enviar uma mensagem no Discord, clique em **▶ 01:00** na aba **Ao vivo**. Quando o tempo acabar, clique em **Enviei mensagem** após o próximo envio. **Cancelar** encerra o ciclo e devolve o espaço da contagem ao XP. O aplicativo não lê suas mensagens.
 
 Nos últimos 10 segundos o timer pulsa em amarelo. Ao terminar, o alerta toca uma vez se o som estiver habilitado. Clique na contagem para pausar ou retomar. Para expandir a ilha, clique fora do timer. O lembrete não confirma se o MEE6 concedeu XP.
 
