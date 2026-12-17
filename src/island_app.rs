@@ -45,23 +45,38 @@ enum Reminder {
 #[test]
 fn cancel_stops_all_reminder_states() {
     for confirmed in [true, false] {
-        for mut timer in [Reminder::Running(StdDuration::from_secs(1)), Reminder::Paused(AUTO_INTERVAL), Reminder::Waiting] {
+        for mut timer in [
+            Reminder::Running(StdDuration::from_secs(1)),
+            Reminder::Paused(AUTO_INTERVAL),
+            Reminder::Waiting,
+        ] {
             timer.cancel();
             assert!(!timer.advance(AUTO_INTERVAL, confirmed));
             assert_eq!(timer, Reminder::Idle);
             assert!(timer.timer_rect(Rect::ZERO).is_none());
             assert_ne!(timer.label(confirmed), "Enviei mensagem");
-            assert_eq!(timer.click(confirmed), Reminder::Running(if confirmed { CONFIRMED_INTERVAL } else { AUTO_INTERVAL }));
+            assert_eq!(
+                timer.click(confirmed),
+                Reminder::Running(if confirmed {
+                    CONFIRMED_INTERVAL
+                } else {
+                    AUTO_INTERVAL
+                })
+            );
         }
     }
 }
 
 impl Reminder {
     fn timer_rect(self, rect: Rect) -> Option<Rect> {
-        if self == Reminder::Idle { return None; }
-        Some(Rect::from_center_size(Pos2::new(rect.left() + 160.0, rect.center().y), Vec2::new(132.0, 30.0)))
+        if self == Reminder::Idle {
+            return None;
+        }
+        Some(Rect::from_center_size(
+            Pos2::new(rect.left() + 160.0, rect.center().y),
+            Vec2::new(132.0, 30.0),
+        ))
     }
-
 
     fn cancel(&mut self) {
         *self = Self::Idle;
@@ -69,21 +84,35 @@ impl Reminder {
 
     fn click(self, confirmed: bool) -> Self {
         match self {
-            Self::Idle | Self::Waiting => Self::Running(if confirmed { CONFIRMED_INTERVAL } else { AUTO_INTERVAL }),
+            Self::Idle | Self::Waiting => Self::Running(if confirmed {
+                CONFIRMED_INTERVAL
+            } else {
+                AUTO_INTERVAL
+            }),
             Self::Running(left) => Self::Paused(left),
             Self::Paused(left) => Self::Running(left),
         }
     }
 
     fn advance(&mut self, elapsed: StdDuration, confirmed: bool) -> bool {
-        let Self::Running(left) = self else { return false; };
+        let Self::Running(left) = self else {
+            return false;
+        };
         *left = left.saturating_sub(elapsed);
-        if !left.is_zero() { return false; }
-        *self = if confirmed { Self::Waiting } else { Self::Running(AUTO_INTERVAL) };
+        if !left.is_zero() {
+            return false;
+        }
+        *self = if confirmed {
+            Self::Waiting
+        } else {
+            Self::Running(AUTO_INTERVAL)
+        };
         true
     }
 
-    fn running(self) -> bool { matches!(self, Self::Running(_)) }
+    fn running(self) -> bool {
+        matches!(self, Self::Running(_))
+    }
 
     fn warning(self) -> bool {
         matches!(self, Self::Running(left) if left <= StdDuration::from_secs(10))
@@ -100,11 +129,22 @@ impl Reminder {
     }
 }
 
-fn forecast_image(plan: &XPPlan, avatar: Option<&image::RgbaImage>, lang: Lang) -> Result<arboard::ImageData<'static>, String> {
-    use crate::renderer::{render_infographic, FontPack, pixmap_to_straight_rgba};
+fn forecast_image(
+    plan: &XPPlan,
+    avatar: Option<&image::RgbaImage>,
+    lang: Lang,
+) -> Result<arboard::ImageData<'static>, String> {
+    use crate::renderer::{pixmap_to_straight_rgba, render_infographic, FontPack};
     use crate::theme::{ChartLayout, ChartTheme, ExportFormat};
-    let pm = render_infographic(plan, avatar, &FontPack::load()?, lang,
-        ChartTheme::Midnight, ChartLayout::BentoGrid, ExportFormat::Square1x1);
+    let pm = render_infographic(
+        plan,
+        avatar,
+        &FontPack::load()?,
+        lang,
+        ChartTheme::Midnight,
+        ChartLayout::BentoGrid,
+        ExportFormat::Square1x1,
+    );
     Ok(arboard::ImageData {
         width: pm.width() as usize,
         height: pm.height() as usize,
@@ -114,7 +154,17 @@ fn forecast_image(plan: &XPPlan, avatar: Option<&image::RgbaImage>, lang: Lang) 
 
 #[test]
 fn forecast_image_has_full_rgba_buffer() {
-    let plan = calculate_xp_plan("Alex", 23, 116, crate::math::Target::AtLeast(30), DeadlineMode::DailyHours(2.0), None, 10, Lang::Pt, &[]);
+    let plan = calculate_xp_plan(
+        "Alex",
+        23,
+        116,
+        crate::math::Target::AtLeast(30),
+        DeadlineMode::DailyHours(2.0),
+        None,
+        10,
+        Lang::Pt,
+        &[],
+    );
     let img = forecast_image(&plan, None, Lang::Pt).unwrap();
     assert_eq!((img.width, img.height), (1080, 1080));
     assert_eq!(img.bytes.len(), 1080 * 1080 * 4);
@@ -178,7 +228,10 @@ fn reminder_pause_preserves_time() {
     timer.advance(StdDuration::from_secs(42), true);
     timer = timer.click(true);
     assert!(!timer.advance(CONFIRMED_INTERVAL, true));
-    assert_eq!(timer.click(true), Reminder::Running(StdDuration::from_secs(18)));
+    assert_eq!(
+        timer.click(true),
+        Reminder::Running(StdDuration::from_secs(18))
+    );
 }
 
 const NUM_TABS: usize = 5;
@@ -296,23 +349,24 @@ impl DynamicIslandApp {
         let now = Local::now();
         let fallback_date = now.date_naive() + Duration::days(7);
 
-        let (dl_d, dl_m, dl_y) = if NaiveDate::from_ymd_opt(
-            cfg.deadline_year,
-            cfg.deadline_month,
-            cfg.deadline_day,
-        )
-        .is_some()
-        {
-            (cfg.deadline_day, cfg.deadline_month, cfg.deadline_year)
-        } else {
-            (fallback_date.day(), fallback_date.month(), fallback_date.year())
-        };
+        let (dl_d, dl_m, dl_y) =
+            if NaiveDate::from_ymd_opt(cfg.deadline_year, cfg.deadline_month, cfg.deadline_day)
+                .is_some()
+            {
+                (cfg.deadline_day, cfg.deadline_month, cfg.deadline_year)
+            } else {
+                (
+                    fallback_date.day(),
+                    fallback_date.month(),
+                    fallback_date.year(),
+                )
+            };
 
         let now_inst = Instant::now();
         startup::set_run_on_startup(cfg.run_on_startup);
 
-        let has_saved_server = !cfg.discord_guild_id.trim().is_empty()
-            && !cfg.discord_user_query.trim().is_empty();
+        let has_saved_server =
+            !cfg.discord_guild_id.trim().is_empty() && !cfg.discord_user_query.trim().is_empty();
 
         let mut app = Self {
             lang: cfg.lang,
@@ -421,11 +475,15 @@ impl DynamicIslandApp {
             return;
         }
         let guild = self.discord_guild_id.clone();
-        let query = self.progress.current().map(|profile| profile.user.clone())
+        let query = self
+            .progress
+            .current()
+            .map(|profile| profile.user.clone())
             .unwrap_or_else(|| self.discord_user_query.clone());
         if guild.trim().is_empty() || query.trim().is_empty() {
             if notify {
-                self.sync_error = Some("Preencha o ID/Link do servidor e seu @usuario.".to_string());
+                self.sync_error =
+                    Some("Preencha o ID/Link do servidor e seu @usuario.".to_string());
             }
             return;
         }
@@ -436,7 +494,9 @@ impl DynamicIslandApp {
         }
         let hint = hint.or_else(|| self.rank_cache.lookup(&guild, &query));
         if !notify && hint.is_none() {
-            self.sync_error = Some("Informe a posição do /rank ou clique em Conectar para iniciar a busca.".into());
+            self.sync_error = Some(
+                "Informe a posição do /rank ou clique em Conectar para iniciar a busca.".into(),
+            );
             self.active_tab = 2;
             return;
         }
@@ -457,8 +517,14 @@ impl DynamicIslandApp {
         let (sw_px, sh_px) = get_primary_screen_size();
         let sw = sw_px as f32 / ppp;
         let sh = sh_px as f32 / ppp;
-        let size = Vec2::new(STUDIO_W.min((sw - 24.0).max(1.0)), STUDIO_H.min((sh - 68.0).max(1.0)));
-        let pos = Pos2::new(((sw - size.x) * 0.5).max(16.0), ((sh - 44.0 - size.y) * 0.5).max(8.0));
+        let size = Vec2::new(
+            STUDIO_W.min((sw - 24.0).max(1.0)),
+            STUDIO_H.min((sh - 68.0).max(1.0)),
+        );
+        let pos = Pos2::new(
+            ((sw - size.x) * 0.5).max(16.0),
+            ((sh - 44.0 - size.y) * 0.5).max(8.0),
+        );
         self.window_outer_pos = Some(pos);
         ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
@@ -506,7 +572,9 @@ impl DynamicIslandApp {
         cfg.free_position = self.free_position;
         cfg.run_on_startup = self.run_on_startup;
         cfg.discord_guild_id = self.discord_guild_id.clone();
-        if let Some(i)=self.progress.active {self.progress.profiles[i].target=self.target_level;}
+        if let Some(i) = self.progress.active {
+            self.progress.profiles[i].target = self.target_level;
+        }
         cfg.progress = self.progress.clone();
         cfg.rank_cache = self.rank_cache.clone();
         cfg.rank_hint = mee6_api::rank_hint(&self.rank_hint);
@@ -564,9 +632,14 @@ impl DynamicIslandApp {
     fn timer_color(&self, pal: IslandPalette, time: f64) -> Color32 {
         if self.reminder.warning() {
             let pulse = (time * 4.0).sin() as f32;
-            if pal.is_light { Color32::from_rgb(255, 196, 35) }
-            else { Color32::from_rgb(255, (211.0 + pulse * 23.0) as u8, 65) }
-        } else if self.reminder == Reminder::Waiting || self.alert_flash_until.is_some_and(|t| Instant::now() < t) {
+            if pal.is_light {
+                Color32::from_rgb(255, 196, 35)
+            } else {
+                Color32::from_rgb(255, (211.0 + pulse * 23.0) as u8, 65)
+            }
+        } else if self.reminder == Reminder::Waiting
+            || self.alert_flash_until.is_some_and(|t| Instant::now() < t)
+        {
             pal.green
         } else {
             pal.accent
@@ -585,7 +658,9 @@ impl DynamicIslandApp {
             if self.sound_enabled {
                 sound::play_alert_sound(self.alert_sound);
             }
-            if !self.confirm_message { self.show_toast("Hora de enviar uma mensagem no Discord", 100.0); }
+            if !self.confirm_message {
+                self.show_toast("Hora de enviar uma mensagem no Discord", 100.0);
+            }
         }
     }
 
@@ -594,7 +669,9 @@ impl DynamicIslandApp {
             let event = match rx.events.try_recv() {
                 Ok(event) => Some(event),
                 Err(mpsc::TryRecvError::Empty) => None,
-                Err(mpsc::TryRecvError::Disconnected) => Some(SyncEvent::Finished(Err("Busca interrompida. Tente novamente.".into()))),
+                Err(mpsc::TryRecvError::Disconnected) => Some(SyncEvent::Finished(Err(
+                    "Busca interrompida. Tente novamente.".into(),
+                ))),
             };
             if let Some(event) = event {
                 let result = match event {
@@ -617,11 +694,21 @@ impl DynamicIslandApp {
                         self.sync_error = None;
                         self.connected_guild_name = Some(data.guild_name.clone());
                         self.connected_rank = Some(data.rank);
-                        self.rank_cache.remember(&self.discord_guild_id, &self.discord_user_query, data.rank);
+                        self.rank_cache.remember(
+                            &self.discord_guild_id,
+                            &self.discord_user_query,
+                            data.rank,
+                        );
                         self.rank_hint = data.rank.to_string();
                         self.last_sync_clock = Some(Local::now().format("%H:%M:%S").to_string());
-                        let guild = mee6_api::extract_guild_id(&self.discord_guild_id).unwrap_or_default();
-                        let leveled = self.progress.observe(guild,&data,self.target_level,crate::progress::today());
+                        let guild =
+                            mee6_api::extract_guild_id(&self.discord_guild_id).unwrap_or_default();
+                        let leveled = self.progress.observe(
+                            guild,
+                            &data,
+                            self.target_level,
+                            crate::progress::today(),
+                        );
                         self.username = data.username;
                         self.current_level = data.level;
                         self.current_xp = data.current_xp;
@@ -646,10 +733,16 @@ impl DynamicIslandApp {
                         }
                         self.mark_config_dirty();
                         if leveled {
-                            self.level_until=Some(Instant::now()+StdDuration::from_secs(4));
+                            self.level_until = Some(Instant::now() + StdDuration::from_secs(4));
                             self.physics.trigger_nudge(95.0);
                         } else if first_connect {
-                            self.show_toast(format!("{} • Nv. {} (#{})", data.guild_name, self.current_level, data.rank),75.0);
+                            self.show_toast(
+                                format!(
+                                    "{} • Nv. {} (#{})",
+                                    data.guild_name, self.current_level, data.rank
+                                ),
+                                75.0,
+                            );
                         }
                     }
                     Err(e) => {
@@ -661,7 +754,8 @@ impl DynamicIslandApp {
         }
 
         if self.auto_sync_discord
-            && self.sync_error.is_none() && self.is_connected()
+            && self.sync_error.is_none()
+            && self.is_connected()
             && self.sync_rx.is_none()
             && !self.discord_guild_id.trim().is_empty()
             && !self.discord_user_query.trim().is_empty()
@@ -669,16 +763,20 @@ impl DynamicIslandApp {
         {
             self.start_discord_sync(false);
         }
-
     }
 
     fn poll_updates(&mut self, ctx: &egui::Context) {
-        if self.update_rx.is_none() && self.download_rx.is_none() && Instant::now() >= self.next_check {
+        if self.update_rx.is_none()
+            && self.download_rx.is_none()
+            && Instant::now() >= self.next_check
+        {
             self.next_check = Instant::now() + StdDuration::from_secs(5 * 60);
             let (tx, rx) = mpsc::channel();
             self.update_rx = Some(rx);
             thread::spawn(move || {
-                let _ = tx.send(update_check::check_latest_release(env!("CARGO_PKG_VERSION")));
+                let _ = tx.send(update_check::check_latest_release(env!(
+                    "CARGO_PKG_VERSION"
+                )));
             });
         }
         if let Some(rx) = &self.update_rx {
@@ -702,7 +800,9 @@ impl DynamicIslandApp {
             self.download_rx = None;
             let installed = result.and_then(|file| {
                 self.flush_config_if_needed(true);
-                if self.config_dirty_since.is_some() { return Err("Falha ao salvar ajustes"); }
+                if self.config_dirty_since.is_some() {
+                    return Err("Falha ao salvar ajustes");
+                }
                 update_check::install(file).map_err(|_| "Falha ao instalar")
             });
             match installed {
@@ -713,13 +813,27 @@ impl DynamicIslandApp {
     }
 
     fn update_banner(&mut self, ui: &mut Ui, pal: IslandPalette) {
-        let Some(release) = self.available_update.as_ref() else { return };
+        let Some(release) = self.available_update.as_ref() else {
+            return;
+        };
         ui.horizontal(|ui| {
             let busy = self.download_rx.is_some();
-            let caption = if busy { "Baixando e verificando...".to_owned() }
-                else if let Some(reason) = self.update_error { reason.to_owned() }
-                else { format!("Versão {} disponível", release.tag) };
-            ui.label(RichText::new(caption).size(11.5).color(if self.update_error.is_some() { pal.orange } else { pal.fg }));
+            let caption = if busy {
+                "Baixando e verificando...".to_owned()
+            } else if let Some(reason) = self.update_error {
+                reason.to_owned()
+            } else {
+                format!("Versão {} disponível", release.tag)
+            };
+            ui.label(
+                RichText::new(caption)
+                    .size(11.5)
+                    .color(if self.update_error.is_some() {
+                        pal.orange
+                    } else {
+                        pal.fg
+                    }),
+            );
             if self.update_error.is_some() {
                 ui.hyperlink_to("GitHub", update_check::RELEASES_URL);
             }
@@ -727,15 +841,32 @@ impl DynamicIslandApp {
                 if busy {
                     ui.spinner();
                 } else {
-                    let text = if self.update_error.is_some() { "Tentar novamente" } else { "Atualizar agora" };
-                    let button = egui::Button::new(RichText::new(text).size(11.5).strong().color(if pal.is_light { Color32::WHITE } else { pal.bg }))
-                        .fill(pal.accent).rounding(9.0).min_size(Vec2::new(115.0, 24.0));
-                    if ui.add(button).on_hover_text("Baixar, verificar e reiniciar o aplicativo").clicked() {
+                    let text = if self.update_error.is_some() {
+                        "Tentar novamente"
+                    } else {
+                        "Atualizar agora"
+                    };
+                    let button = egui::Button::new(
+                        RichText::new(text)
+                            .size(11.5)
+                            .strong()
+                            .color(if pal.is_light { Color32::WHITE } else { pal.bg }),
+                    )
+                    .fill(pal.accent)
+                    .rounding(9.0)
+                    .min_size(Vec2::new(115.0, 24.0));
+                    if ui
+                        .add(button)
+                        .on_hover_text("Baixar, verificar e reiniciar o aplicativo")
+                        .clicked()
+                    {
                         let release = release.clone();
                         let (tx, rx) = mpsc::channel();
                         self.download_rx = Some(rx);
                         self.update_error = None;
-                        thread::spawn(move || { let _ = tx.send(update_check::download(&release)); });
+                        thread::spawn(move || {
+                            let _ = tx.send(update_check::download(&release));
+                        });
                     }
                 }
             });
@@ -782,14 +913,16 @@ impl DynamicIslandApp {
                 (x as f32 - CANVAS_W * 0.5).clamp(0.0, (sw - CANVAS_W).max(0.0)),
                 (y as f32 - 8.0).clamp(0.0, (sh - CANVAS_H - 44.0).max(0.0)),
             )
-        } else { match self.island_position {
-            IslandPosition::TopCenter => Pos2::new((sw - CANVAS_W) * 0.5, 0.0),
-            IslandPosition::TopLeft => Pos2::new(12.0, 0.0),
-            IslandPosition::TopRight => Pos2::new((sw - CANVAS_W - 12.0).max(0.0), 0.0),
-            IslandPosition::BottomCenter => {
-                Pos2::new((sw - CANVAS_W) * 0.5, (sh - CANVAS_H - 44.0).max(0.0))
+        } else {
+            match self.island_position {
+                IslandPosition::TopCenter => Pos2::new((sw - CANVAS_W) * 0.5, 0.0),
+                IslandPosition::TopLeft => Pos2::new(12.0, 0.0),
+                IslandPosition::TopRight => Pos2::new((sw - CANVAS_W - 12.0).max(0.0), 0.0),
+                IslandPosition::BottomCenter => {
+                    Pos2::new((sw - CANVAS_W) * 0.5, (sh - CANVAS_H - 44.0).max(0.0))
+                }
             }
-        }};
+        };
         self.window_outer_pos = Some(pos);
         ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
     }
@@ -836,7 +969,13 @@ impl DynamicIslandApp {
         }
     }
 
-    fn sync_win32_clip_region(&mut self, ctx: &egui::Context, rect: Rect, radius: f32, flat_top: bool) {
+    fn sync_win32_clip_region(
+        &mut self,
+        ctx: &egui::Context,
+        rect: Rect,
+        radius: f32,
+        flat_top: bool,
+    ) {
         let ppp = ctx.pixels_per_point().max(0.1);
         let l = (rect.left() * ppp).round() as i32;
         let t = (rect.top() * ppp).round() as i32;
@@ -845,7 +984,9 @@ impl DynamicIslandApp {
         let rad = (radius * ppp).round() as i32;
         let key = (l, t, r, b, rad, flat_top);
         #[cfg(windows)]
-        if key != self.last_rgn_key && apply_window_round_region(self.hwnd, l, t, r, b, rad, flat_top) {
+        if key != self.last_rgn_key
+            && apply_window_round_region(self.hwnd, l, t, r, b, rad, flat_top)
+        {
             self.last_rgn_key = key;
         }
     }
@@ -859,11 +1000,25 @@ impl DynamicIslandApp {
             let (w, h) = match self.active_tab {
                 0 => (504.0, 214.0), // Live XP & Meta rápida
                 1 => (510.0, 368.0), // Previsões & Cronograma
-                2 => (504.0, if self.sync_error.is_some() { 366.0 } else { 338.0 }), // Conectar Servidor MEE6
+                2 => (
+                    504.0,
+                    if self.sync_error.is_some() {
+                        366.0
+                    } else {
+                        338.0
+                    },
+                ), // Conectar Servidor MEE6
                 4 => (504.0, 348.0),
                 _ => (504.0, 394.0), // Aparência & Sistema
             };
-            (w, h + if self.available_update.is_some() { 31.0 } else { 0.0 })
+            (
+                w,
+                h + if self.available_update.is_some() {
+                    31.0
+                } else {
+                    0.0
+                },
+            )
         } else if has_toast {
             (324.0, 40.0)
         } else {
@@ -878,9 +1033,8 @@ impl DynamicIslandApp {
             .or(self.window_outer_pos)
             .unwrap_or(Pos2::ZERO);
 
-        let cursor_local = get_cursor_pos_px().map(|(cx, cy)| {
-            Pos2::new(cx as f32 / ppp - origin.x, cy as f32 / ppp - origin.y)
-        });
+        let cursor_local = get_cursor_pos_px()
+            .map(|(cx, cy)| Pos2::new(cx as f32 / ppp - origin.x, cy as f32 / ppp - origin.y));
 
         let margin = if self.expanded { 14.0 } else { 6.0 };
         let hit_rect = island_rect.expand(margin);
@@ -890,7 +1044,12 @@ impl DynamicIslandApp {
         let now = Instant::now();
         if hovered {
             self.leave_since = None;
-            if !self.expanded && self.reminder.timer_rect(island_rect).is_some_and(|r| cursor_local.is_some_and(|p| r.contains(p))) {
+            if !self.expanded
+                && self
+                    .reminder
+                    .timer_rect(island_rect)
+                    .is_some_and(|r| cursor_local.is_some_and(|p| r.contains(p)))
+            {
                 self.hover_since = None;
                 return;
             }
@@ -927,16 +1086,16 @@ impl DynamicIslandApp {
         let is_regression = plan.mode == PlanMode::Regression;
 
         let rounding = match self.island_shape {
-            IslandShape::Notch if self.island_position != IslandPosition::BottomCenter => Rounding {
-                nw: 0.0,
-                ne: 0.0,
-                sw: rad,
-                se: rad,
-            },
+            IslandShape::Notch if self.island_position != IslandPosition::BottomCenter => {
+                Rounding {
+                    nw: 0.0,
+                    ne: 0.0,
+                    sw: rad,
+                    se: rad,
+                }
+            }
             _ => Rounding::same(rad),
         };
-
-
 
         let accent = if alert_active {
             pal.green
@@ -965,14 +1124,27 @@ impl DynamicIslandApp {
                 let y = start_y + i as f32 * spacing;
                 let active = i == self.active_tab;
                 let dot_rect = Rect::from_center_size(Pos2::new(dot_x, y), Vec2::splat(11.0));
-                if ui.interact(dot_rect, ui.id().with(("page_dot", i)), Sense::click()).clicked() {
+                if ui
+                    .interact(dot_rect, ui.id().with(("page_dot", i)), Sense::click())
+                    .clicked()
+                {
                     clicked_tab = Some(i);
                 }
                 let r = if active { 2.9 } else { 1.9 };
                 let col = if active {
-                    Color32::from_rgba_unmultiplied(pal.fg.r(), pal.fg.g(), pal.fg.b(), (235.0 * t) as u8)
+                    Color32::from_rgba_unmultiplied(
+                        pal.fg.r(),
+                        pal.fg.g(),
+                        pal.fg.b(),
+                        (235.0 * t) as u8,
+                    )
                 } else {
-                    Color32::from_rgba_unmultiplied(pal.sec.r(), pal.sec.g(), pal.sec.b(), (120.0 * t) as u8)
+                    Color32::from_rgba_unmultiplied(
+                        pal.sec.r(),
+                        pal.sec.g(),
+                        pal.sec.b(),
+                        (120.0 * t) as u8,
+                    )
                 };
                 painter.circle_filled(Pos2::new(dot_x, y), r, col);
             }
@@ -1023,7 +1195,11 @@ impl DynamicIslandApp {
                 for i in 0..steps {
                     let u = i as f32 / (steps - 1) as f32;
                     let x = rect.left() + u * rect.width();
-                    let amp = if active { rect.height() * 0.34 } else { rect.height() * 0.12 };
+                    let amp = if active {
+                        rect.height() * 0.34
+                    } else {
+                        rect.height() * 0.12
+                    };
                     let y = cy + (u * 8.5 + elapsed * if active { 5.2 } else { 2.0 }).sin() * amp;
                     pts.push(Pos2::new(x, y));
                 }
@@ -1101,11 +1277,15 @@ impl DynamicIslandApp {
             .unwrap_or(false);
 
         let timer = self.reminder.timer_rect(rect);
-        let pill = ui.interact(rect, ui.id().with("pill_click"), Sense::click_and_drag())
+        let pill = ui
+            .interact(rect, ui.id().with("pill_click"), Sense::click_and_drag())
             .on_hover_cursor(egui::CursorIcon::Grab);
         self.begin_drag(&pill, rect);
-        let over_timer = timer.is_some_and(|r| ui.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))));
-        if over_timer { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+        let over_timer = timer
+            .is_some_and(|r| ui.input(|i| i.pointer.hover_pos().is_some_and(|p| r.contains(p))));
+        if over_timer {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
         if pill.clicked() && over_timer {
             self.click_reminder();
         } else if pill.clicked() {
@@ -1150,29 +1330,65 @@ impl DynamicIslandApp {
         if let Some(button) = timer {
             let color = self.timer_color(pal, ui.input(|i| i.time));
             let bright = self.reminder.warning() || self.reminder == Reminder::Waiting;
-            painter.rect_filled(button, 13.0, if bright { color } else { color.linear_multiply(if over_timer { 0.4 } else { 0.22 }) });
-            painter.text(button.center(), Align2::CENTER_CENTER, self.reminder.label(self.confirm_message),
-                FontId::proportional(11.8), if bright { Color32::BLACK } else { pal.fg });
+            painter.rect_filled(
+                button,
+                13.0,
+                if bright {
+                    color
+                } else {
+                    color.linear_multiply(if over_timer { 0.4 } else { 0.22 })
+                },
+            );
+            painter.text(
+                button.center(),
+                Align2::CENTER_CENTER,
+                self.reminder.label(self.confirm_message),
+                FontId::proportional(11.8),
+                if bright { Color32::BLACK } else { pal.fg },
+            );
         } else {
             let mid_text = if self.is_connected() {
-                format!("{} / {}", compact_xp(self.current_xp), compact_xp(xp_for_level(self.current_level)))
-            } else { "Conectar MEE6".to_string() };
-            painter.text(Pos2::new(div_x + 10.0, rect.center().y), Align2::LEFT_CENTER,
-                mid_text, FontId::monospace(11.8), pal.sec);
+                format!(
+                    "{} / {}",
+                    compact_xp(self.current_xp),
+                    compact_xp(xp_for_level(self.current_level))
+                )
+            } else {
+                "Conectar MEE6".to_string()
+            };
+            painter.text(
+                Pos2::new(div_x + 10.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                mid_text,
+                FontId::monospace(11.8),
+                pal.sec,
+            );
         }
 
         let spec_rect = Rect::from_min_size(
             Pos2::new(rect.right() - 50.0, rect.center().y - 9.0),
             Vec2::new(24.0, 18.0),
         );
-        self.paint_spectrum(painter, spec_rect, accent, self.reminder.running() || self.sync_rx.is_some() || alert_active);
+        self.paint_spectrum(
+            painter,
+            spec_rect,
+            accent,
+            self.reminder.running() || self.sync_rx.is_some() || alert_active,
+        );
 
         if self.available_update.is_some() {
             let c = Pos2::new(rect.right() - 15.0, rect.center().y);
             painter.circle_filled(c, 8.0, pal.accent);
             let ink = Stroke::new(1.5, if pal.is_light { Color32::WHITE } else { pal.bg });
             painter.line_segment([c - Vec2::Y * 4.0, c + Vec2::Y * 3.0], ink);
-            painter.add(egui::Shape::line(vec![c + Vec2::new(-3.5,0.0), c + Vec2::new(0.0,3.5), c + Vec2::new(3.5,0.0)], ink));
+            painter.add(egui::Shape::line(
+                vec![
+                    c + Vec2::new(-3.5, 0.0),
+                    c + Vec2::new(0.0, 3.5),
+                    c + Vec2::new(3.5, 0.0),
+                ],
+                ink,
+            ));
             return;
         }
         let dot_col = if self.is_connected() || alert_active {
@@ -1180,7 +1396,11 @@ impl DynamicIslandApp {
         } else {
             pal.orange
         };
-        painter.circle_filled(Pos2::new(rect.right() - 15.0, rect.center().y), 3.6, dot_col);
+        painter.circle_filled(
+            Pos2::new(rect.right() - 15.0, rect.center().y),
+            3.6,
+            dot_col,
+        );
     }
 
     fn ui_expanded_island(
@@ -1193,7 +1413,8 @@ impl DynamicIslandApp {
         alert_active: bool,
     ) {
         let inner = rect.shrink2(Vec2::new(16.0, 12.0));
-        let content_rect = Rect::from_min_max(inner.min, Pos2::new(inner.max.x - 12.0, inner.max.y));
+        let content_rect =
+            Rect::from_min_max(inner.min, Pos2::new(inner.max.x - 12.0, inner.max.y));
 
         let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(content_rect));
         child_ui.set_clip_rect(content_rect);
@@ -1210,16 +1431,16 @@ impl DynamicIslandApp {
                 let weight = ctx.animate_bool_with_time(ui.id().with(("tab", idx)), active, 0.16);
                 let fill = pal.accent.linear_multiply(0.19 * weight);
                 let stroke = Stroke::NONE;
-                let btn = egui::Button::new(
-                    RichText::new(*label)
-                        .size(11.0)
-                        .strong()
-                        .color(if active { pal.fg } else { pal.sec }),
-                )
-                .fill(fill)
-                .stroke(stroke)
-                .rounding(Rounding::same(10.0))
-                .min_size(Vec2::new(0.0, 22.0));
+                let btn =
+                    egui::Button::new(RichText::new(*label).size(11.0).strong().color(if active {
+                        pal.fg
+                    } else {
+                        pal.sec
+                    }))
+                    .fill(fill)
+                    .stroke(stroke)
+                    .rounding(Rounding::same(10.0))
+                    .min_size(Vec2::new(0.0, 22.0));
                 if ui.add(btn).clicked() {
                     self.active_tab = idx;
                 }
@@ -1245,10 +1466,16 @@ impl DynamicIslandApp {
                     self.mark_config_dirty();
                 }
 
-                let expand_big = egui::Button::new(RichText::new("↗").size(11.5).strong().color(pal.accent))
-                    .fill(Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 30))
-                    .rounding(Rounding::same(9.0))
-                    .min_size(Vec2::new(22.0, 20.0));
+                let expand_big =
+                    egui::Button::new(RichText::new("↗").size(11.5).strong().color(pal.accent))
+                        .fill(Color32::from_rgba_unmultiplied(
+                            pal.accent.r(),
+                            pal.accent.g(),
+                            pal.accent.b(),
+                            30,
+                        ))
+                        .rounding(Rounding::same(9.0))
+                        .min_size(Vec2::new(22.0, 20.0));
                 if ui
                     .add(expand_big)
                     .on_hover_text("Abrir interface maior")
@@ -1258,12 +1485,17 @@ impl DynamicIslandApp {
                 }
 
                 let grip = ui.available_rect_before_wrap();
-                let drag = ui.interact(grip, ui.id().with("move_island"), Sense::drag())
+                let drag = ui
+                    .interact(grip, ui.id().with("move_island"), Sense::drag())
                     .on_hover_cursor(egui::CursorIcon::Grab)
                     .on_hover_text("Arraste para mover a ilha");
                 let c = grip.center();
-                ui.painter().rect_filled(Rect::from_center_size(c, Vec2::new(30.0, 3.0)), 1.5,
-                    pal.sec.linear_multiply(if drag.hovered() { 0.95 } else { 0.4 }));
+                ui.painter().rect_filled(
+                    Rect::from_center_size(c, Vec2::new(30.0, 3.0)),
+                    1.5,
+                    pal.sec
+                        .linear_multiply(if drag.hovered() { 0.95 } else { 0.4 }),
+                );
                 self.begin_drag(&drag, rect);
             });
         });
@@ -1272,7 +1504,9 @@ impl DynamicIslandApp {
         child_ui.separator();
         child_ui.add_space(6.0);
         self.update_banner(&mut child_ui, pal);
-        let distance = (self.physics.tab_pos.value - self.active_tab as f32).abs().min(1.0);
+        let distance = (self.physics.tab_pos.value - self.active_tab as f32)
+            .abs()
+            .min(1.0);
         child_ui.set_opacity(fade * (1.0 - 0.75 * distance));
 
         match self.active_tab {
@@ -1285,13 +1519,7 @@ impl DynamicIslandApp {
     }
 
     /// Dashboard 0 — XP Ao Vivo do Servidor + Seletor de Nível Alvo + Barra de Progresso + Previsão Rápida
-    fn tab_live_xp(
-        &mut self,
-        ui: &mut Ui,
-        pal: IslandPalette,
-        plan: &XPPlan,
-        alert_active: bool,
-    ) {
+    fn tab_live_xp(&mut self, ui: &mut Ui, pal: IslandPalette, plan: &XPPlan, alert_active: bool) {
         let is_regression = plan.mode == PlanMode::Regression;
         let accent = if alert_active {
             pal.green
@@ -1314,16 +1542,38 @@ impl DynamicIslandApp {
                 ui.horizontal(|ui| {
                     ui.scope(|ui| {
                         ui.set_max_width(profile_width * 0.5);
-                        ui.add(egui::Label::new(RichText::new(&plan.username).size(15.5).strong().color(pal.fg)).truncate())
-                            .on_hover_text(&plan.username);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&plan.username)
+                                    .size(15.5)
+                                    .strong()
+                                    .color(pal.fg),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(&plan.username);
                     });
                     if self.waiting_for_mee6() {
-                        if ui.button(RichText::new("Dados salvos · em espera").size(10.0).color(pal.orange)).clicked() {
+                        if ui
+                            .button(
+                                RichText::new("Dados salvos · em espera")
+                                    .size(10.0)
+                                    .color(pal.orange),
+                            )
+                            .clicked()
+                        {
                             self.active_tab = 2;
                         }
-                    } else if let (Some(g), Some(r)) = (&self.connected_guild_name, self.connected_rank) {
+                    } else if let (Some(g), Some(r)) =
+                        (&self.connected_guild_name, self.connected_rank)
+                    {
                         egui::Frame::none()
-                            .fill(Color32::from_rgba_unmultiplied(pal.green.r(), pal.green.g(), pal.green.b(), 28))
+                            .fill(Color32::from_rgba_unmultiplied(
+                                pal.green.r(),
+                                pal.green.g(),
+                                pal.green.b(),
+                                28,
+                            ))
                             .rounding(Rounding::same(8.0))
                             .inner_margin(egui::Margin::symmetric(6.0, 1.5))
                             .show(ui, |ui| {
@@ -1341,7 +1591,12 @@ impl DynamicIslandApp {
                                 .strong()
                                 .color(pal.orange),
                         )
-                        .fill(Color32::from_rgba_unmultiplied(pal.orange.r(), pal.orange.g(), pal.orange.b(), 28))
+                        .fill(Color32::from_rgba_unmultiplied(
+                            pal.orange.r(),
+                            pal.orange.g(),
+                            pal.orange.b(),
+                            28,
+                        ))
                         .rounding(Rounding::same(8.0));
                         if ui.add(conn_pill).clicked() {
                             self.active_tab = 2;
@@ -1393,18 +1648,37 @@ impl DynamicIslandApp {
                 ui.vertical_centered(|ui| {
                     let (area, button) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
                     let center = area.center();
-                    let hover = ui.ctx().animate_bool_with_time(button.id, button.hovered(), 0.14);
+                    let hover = ui
+                        .ctx()
+                        .animate_bool_with_time(button.id, button.hovered(), 0.14);
                     let painter = ui.painter();
                     painter.circle_filled(center, 14.0, pal.card_alt);
                     painter.circle_filled(center, 14.0, pal.accent.linear_multiply(0.22 * hover));
-                    let angle = if self.sync_rx.is_some() && !self.waiting_for_mee6() { ui.input(|i| i.time as f32) * 5.0 } else { hover * 0.4 };
+                    let angle = if self.sync_rx.is_some() && !self.waiting_for_mee6() {
+                        ui.input(|i| i.time as f32) * 5.0
+                    } else {
+                        hover * 0.4
+                    };
                     let end = angle - 0.4;
-                    let color = if self.sync_rx.is_some() || button.hovered() { pal.accent } else { pal.fg };
+                    let color = if self.sync_rx.is_some() || button.hovered() {
+                        pal.accent
+                    } else {
+                        pal.fg
+                    };
                     let stroke = Stroke::new(1.6, color);
-                    let points = (0..=32).map(|i| center + Vec2::angled(end - 5.0 + i as f32 * 5.0 / 32.0) * 6.0).collect();
+                    let points = (0..=32)
+                        .map(|i| center + Vec2::angled(end - 5.0 + i as f32 * 5.0 / 32.0) * 6.0)
+                        .collect();
                     painter.add(egui::Shape::line(points, stroke));
                     let tip = center + Vec2::angled(end) * 6.0;
-                    painter.add(egui::Shape::line(vec![tip - Vec2::angled(angle + 0.15) * 3.8, tip, tip + Vec2::angled(angle - 1.1) * 3.8], stroke));
+                    painter.add(egui::Shape::line(
+                        vec![
+                            tip - Vec2::angled(angle + 0.15) * 3.8,
+                            tip,
+                            tip + Vec2::angled(angle - 1.1) * 3.8,
+                        ],
+                        stroke,
+                    ));
                     if button.on_hover_text("Atualizar XP do MEE6 agora").clicked() {
                         self.start_discord_sync(true);
                     }
@@ -1419,19 +1693,23 @@ impl DynamicIslandApp {
 
         // Barra de progresso estilo Apple Scrubber
         let prog = ui.ctx().animate_value_with_time(
-            ui.id().with("xp_progress"), (plan.progress_ratio as f32).clamp(0.0, 1.0), 0.32,
+            ui.id().with("xp_progress"),
+            (plan.progress_ratio as f32).clamp(0.0, 1.0),
+            0.32,
         );
-        let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 16.0), Sense::hover());
+        let (bar_rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 16.0), Sense::hover());
         let cy = bar_rect.center().y;
         let track = Rect::from_min_max(
             Pos2::new(bar_rect.left(), cy - 3.0),
             Pos2::new(bar_rect.right(), cy + 3.0),
         );
-        ui.painter().rect_filled(track, Rounding::same(3.0), pal.card_alt);
+        ui.painter()
+            .rect_filled(track, Rounding::same(3.0), pal.card_alt);
         let fill_w = track.width() * prog;
         let fill_r = Rect::from_min_size(track.min, Vec2::new(fill_w, 6.0));
-        ui.painter().rect_filled(fill_r, Rounding::same(3.0), accent);
-
+        ui.painter()
+            .rect_filled(fill_r, Rounding::same(3.0), accent);
 
         ui.horizontal(|ui| {
             ui.label(
@@ -1477,23 +1755,41 @@ impl DynamicIslandApp {
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.reminder != Reminder::Idle {
-                    let cancel = egui::Button::new(RichText::new("Cancelar").size(12.0).color(pal.red))
-                        .fill(pal.card_alt).rounding(11.0).min_size(Vec2::new(62.0, 28.0));
-                    if ui.add(cancel).on_hover_text("Parar e zerar o cronômetro").clicked() {
+                    let cancel =
+                        egui::Button::new(RichText::new("Cancelar").size(12.0).color(pal.red))
+                            .fill(pal.card_alt)
+                            .rounding(11.0)
+                            .min_size(Vec2::new(62.0, 28.0));
+                    if ui
+                        .add(cancel)
+                        .on_hover_text("Parar e zerar o cronômetro")
+                        .clicked()
+                    {
                         self.cancel_reminder();
                     }
                 }
 
                 let bright = self.reminder.warning() || self.reminder == Reminder::Waiting;
                 let color = self.timer_color(pal, ui.input(|i| i.time));
-                let t_btn = egui::Button::new(RichText::new(self.reminder.label(self.confirm_message))
-                    .size(11.5).strong().color(if bright { Color32::BLACK } else { pal.fg }))
-                    .fill(if bright { color } else { color.linear_multiply(0.24) })
-                    .rounding(11.0).min_size(Vec2::new(72.0, 28.0));
+                let t_btn = egui::Button::new(
+                    RichText::new(self.reminder.label(self.confirm_message))
+                        .size(11.5)
+                        .strong()
+                        .color(if bright { Color32::BLACK } else { pal.fg }),
+                )
+                .fill(if bright {
+                    color
+                } else {
+                    color.linear_multiply(0.24)
+                })
+                .rounding(11.0)
+                .min_size(Vec2::new(72.0, 28.0));
                 let hint = match self.reminder {
                     Reminder::Running(_) => "Pausar contagem",
                     Reminder::Paused(_) => "Retomar contagem",
-                    _ if self.confirm_message => "Clique após enviar a mensagem para iniciar 60 segundos",
+                    _ if self.confirm_message => {
+                        "Clique após enviar a mensagem para iniciar 60 segundos"
+                    }
                     _ => "Iniciar lembrete automático a cada 70 segundos",
                 };
                 if ui.add(t_btn).on_hover_text(hint).clicked() {
@@ -1510,29 +1806,70 @@ impl DynamicIslandApp {
         ui.style_mut().override_font_id = Some(FontId::proportional(14.0));
         ui.horizontal(|ui| {
             ui.label(RichText::new("Meta").size(15.0).strong());
-            if ui.add(egui::DragValue::new(&mut self.target_level).prefix("Nv. ").range(0..=999)).changed() {
+            if ui
+                .add(
+                    egui::DragValue::new(&mut self.target_level)
+                        .prefix("Nv. ")
+                        .range(0..=999),
+                )
+                .changed()
+            {
                 self.mark_config_dirty();
             }
-            let xp = if plan.mode == PlanMode::Reached { "Meta atingida".into() } else { format!("{} XP", format_xp_number(plan.abs_xp_difference)) };
-            ui.add_sized([if self.studio_mode { 86.0 } else { 110.0 }, 27.0],
-                egui::Label::new(RichText::new(&xp).size(13.0).color(pal.sec)).truncate())
-                .on_hover_text(format!("Diferença até a meta · {xp}"));
+            let xp = if plan.mode == PlanMode::Reached {
+                "Meta atingida".into()
+            } else {
+                format!("{} XP", format_xp_number(plan.abs_xp_difference))
+            };
+            ui.add_sized(
+                [if self.studio_mode { 86.0 } else { 110.0 }, 27.0],
+                egui::Label::new(RichText::new(&xp).size(13.0).color(pal.sec)).truncate(),
+            )
+            .on_hover_text(format!("Diferença até a meta · {xp}"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let valid = plan.mode == PlanMode::Reached || self.schedule_mode != ScheduleMode::TargetDate || (plan.has_deadline && !plan.deadline_expired);
-                let image = ui.add_enabled(valid, egui::Button::new(RichText::new("Copiar imagem").size(12.5).color(pal.fg))
-                    .fill(pal.accent.linear_multiply(0.32)).rounding(8.0).min_size(Vec2::new(104.0, 31.0))).clicked();
-                let text = ui.add_enabled(valid, egui::Button::new(RichText::new("Copiar resumo").size(12.5))
-                    .fill(pal.card_alt).rounding(8.0).min_size(Vec2::new(100.0, 31.0))).clicked();
+                let valid = plan.mode == PlanMode::Reached
+                    || self.schedule_mode != ScheduleMode::TargetDate
+                    || (plan.has_deadline && !plan.deadline_expired);
+                let image = ui
+                    .add_enabled(
+                        valid,
+                        egui::Button::new(RichText::new("Copiar imagem").size(12.5).color(pal.fg))
+                            .fill(pal.accent.linear_multiply(0.32))
+                            .rounding(8.0)
+                            .min_size(Vec2::new(104.0, 31.0)),
+                    )
+                    .clicked();
+                let text = ui
+                    .add_enabled(
+                        valid,
+                        egui::Button::new(RichText::new("Copiar resumo").size(12.5))
+                            .fill(pal.card_alt)
+                            .rounding(8.0)
+                            .min_size(Vec2::new(100.0, 31.0)),
+                    )
+                    .clicked();
                 if image || text {
                     let result = if image {
-                        forecast_image(plan, self.avatar.as_ref(), self.lang).and_then(|img|
-                            Clipboard::new().and_then(|mut cb| cb.set_image(img)).map_err(|e| e.to_string()))
+                        forecast_image(plan, self.avatar.as_ref(), self.lang).and_then(|img| {
+                            Clipboard::new()
+                                .and_then(|mut cb| cb.set_image(img))
+                                .map_err(|e| e.to_string())
+                        })
                     } else {
-                        Clipboard::new().and_then(|mut cb| cb.set_text(build_discord_markdown(plan, self.lang))).map_err(|e| e.to_string())
+                        Clipboard::new()
+                            .and_then(|mut cb| cb.set_text(build_discord_markdown(plan, self.lang)))
+                            .map_err(|e| e.to_string())
                     };
-                    self.show_toast(if result.is_err() { "Falha ao copiar. Tente novamente." }
-                        else if image { "Imagem copiada! Cole com Ctrl+V." }
-                        else { "Resumo copiado! Cole com Ctrl+V." }, 30.0);
+                    self.show_toast(
+                        if result.is_err() {
+                            "Falha ao copiar. Tente novamente."
+                        } else if image {
+                            "Imagem copiada! Cole com Ctrl+V."
+                        } else {
+                            "Resumo copiado! Cole com Ctrl+V."
+                        },
+                        30.0,
+                    );
                 }
             });
         });
@@ -1543,10 +1880,27 @@ impl DynamicIslandApp {
                 (ScheduleMode::TargetDate, "Data limite"),
             ]) {
                 let active = self.schedule_mode == mode;
-                let button = egui::Button::new(RichText::new(label).size(14.0).color(if active { pal.fg } else { pal.sec }))
-                    .fill(if active { pal.accent.linear_multiply(0.26) } else { pal.card_alt })
-                    .stroke(if active { Stroke::new(1.0_f32, pal.accent) } else { Stroke::NONE }).rounding(10.0);
-                if col.add_sized([col.available_width(), 33.0], button).clicked() && !active {
+                let button = egui::Button::new(RichText::new(label).size(14.0).color(if active {
+                    pal.fg
+                } else {
+                    pal.sec
+                }))
+                .fill(if active {
+                    pal.accent.linear_multiply(0.26)
+                } else {
+                    pal.card_alt
+                })
+                .stroke(if active {
+                    Stroke::new(1.0_f32, pal.accent)
+                } else {
+                    Stroke::NONE
+                })
+                .rounding(10.0);
+                if col
+                    .add_sized([col.available_width(), 33.0], button)
+                    .clicked()
+                    && !active
+                {
                     self.schedule_mode = mode;
                     self.mark_config_dirty();
                 }
@@ -1554,15 +1908,34 @@ impl DynamicIslandApp {
         });
         match self.schedule_mode {
             ScheduleMode::Free => {
-                ui.label(RichText::new("Estimativa com 1 mensagem válida por minuto").size(13.0).color(pal.sec));
+                ui.label(
+                    RichText::new("Estimativa com 1 mensagem válida por minuto")
+                        .size(13.0)
+                        .color(pal.sec),
+                );
             }
             ScheduleMode::DailyHours => {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Por dia").size(13.0));
-                    if ui.add(egui::Slider::new(&mut self.daily_hours, 0.25..=16.0).step_by(0.25).suffix(" h")).changed() {
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut self.daily_hours, 0.25..=16.0)
+                                .step_by(0.25)
+                                .suffix(" h"),
+                        )
+                        .changed()
+                    {
                         self.mark_config_dirty();
                     }
-                    ui.add(egui::Label::new(RichText::new(&plan.subtitle_text).size(12.0).color(pal.green)).truncate()).on_hover_text(&plan.subtitle_text);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&plan.subtitle_text)
+                                .size(12.0)
+                                .color(pal.green),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(&plan.subtitle_text);
                 });
             }
             ScheduleMode::TargetDate => {
@@ -1570,15 +1943,40 @@ impl DynamicIslandApp {
                     ui.spacing_mut().item_spacing.x = if self.studio_mode { 4.0 } else { 7.0 };
                     ui.spacing_mut().interact_size.x = if self.studio_mode { 40.0 } else { 47.0 };
                     ui.label(RichText::new("Chegar até").size(13.0));
-                            if ui.add(egui::DragValue::new(&mut self.deadline_day).range(1..=31)).changed() { self.mark_config_dirty(); }
-                            ui.label("/");
-                            if ui.add(egui::DragValue::new(&mut self.deadline_month).range(1..=12)).changed() { self.mark_config_dirty(); }
-                            ui.label("/");
-                            if ui.add(egui::DragValue::new(&mut self.deadline_year).range(2024..=2035)).changed() { self.mark_config_dirty(); }
-                            ui.label("às");
-                            if ui.add(egui::DragValue::new(&mut self.deadline_hour).range(0..=23)).changed() { self.mark_config_dirty(); }
-                            ui.label(":");
-                            if ui.add(egui::DragValue::new(&mut self.deadline_minute).range(0..=59)).changed() { self.mark_config_dirty(); }
+                    if ui
+                        .add(egui::DragValue::new(&mut self.deadline_day).range(1..=31))
+                        .changed()
+                    {
+                        self.mark_config_dirty();
+                    }
+                    ui.label("/");
+                    if ui
+                        .add(egui::DragValue::new(&mut self.deadline_month).range(1..=12))
+                        .changed()
+                    {
+                        self.mark_config_dirty();
+                    }
+                    ui.label("/");
+                    if ui
+                        .add(egui::DragValue::new(&mut self.deadline_year).range(2024..=2035))
+                        .changed()
+                    {
+                        self.mark_config_dirty();
+                    }
+                    ui.label("às");
+                    if ui
+                        .add(egui::DragValue::new(&mut self.deadline_hour).range(0..=23))
+                        .changed()
+                    {
+                        self.mark_config_dirty();
+                    }
+                    ui.label(":");
+                    if ui
+                        .add(egui::DragValue::new(&mut self.deadline_minute).range(0..=59))
+                        .changed()
+                    {
+                        self.mark_config_dirty();
+                    }
                 });
                 if plan.mode != PlanMode::Reached && (!plan.has_deadline || plan.deadline_expired) {
                     ui.colored_label(pal.orange, "Escolha uma data e hora válidas no futuro.");
@@ -1587,10 +1985,15 @@ impl DynamicIslandApp {
             }
         }
         ui.spacing_mut().item_spacing.y = 5.0;
-        let status = format!("{:.1}% da meta · {} XP acumulados · Mensagens estimadas",
-            plan.progress_percent, format_xp_number(plan.current_total_xp));
+        let status = format!(
+            "{:.1}% da meta · {} XP acumulados · Mensagens estimadas",
+            plan.progress_percent,
+            format_xp_number(plan.current_total_xp)
+        );
         ui.add(egui::Label::new(RichText::new(&status).size(12.0).color(pal.sec)).truncate())
-            .on_hover_text("O XP é o total desde o nível zero. O app não conta mensagens no Discord.");
+            .on_hover_text(
+                "O XP é o total desde o nível zero. O app não conta mensagens no Discord.",
+            );
         ui.columns(3, |cols| {
             for (col, (name, sc, color)) in cols.iter_mut().zip([
                 ("Rápido", &plan.optimistic, pal.green),
@@ -1599,51 +2002,128 @@ impl DynamicIslandApp {
             ]) {
                 let featured = sc.xp_per_msg == 20;
                 let base = if self.studio_mode { pal.bg } else { pal.card };
-                egui::Frame::none().fill(if featured { base.lerp_to_gamma(color, 0.10) } else { base })
-                    .stroke(Stroke::new(1.0_f32, if featured { color.linear_multiply(0.65) } else { pal.border })).rounding(14.0).inner_margin(9.0)
+                egui::Frame::none()
+                    .fill(if featured {
+                        base.lerp_to_gamma(color, 0.10)
+                    } else {
+                        base
+                    })
+                    .stroke(Stroke::new(
+                        1.0_f32,
+                        if featured {
+                            color.linear_multiply(0.65)
+                        } else {
+                            pal.border
+                        },
+                    ))
+                    .rounding(14.0)
+                    .inner_margin(9.0)
                     .show(col, |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.spacing_mut().item_spacing.y = 4.0;
                         ui.vertical_centered(|ui| {
-                        ui.label(RichText::new(format!("{name} · {} XP", sc.xp_per_msg)).size(13.5).strong().color(color));
-                        let value = match self.schedule_mode {
-                            _ if plan.mode == PlanMode::Reached => "Concluída".to_owned(),
-                            ScheduleMode::DailyHours => {
-                                let days = (sc.total_minutes as f64 / (self.daily_hours.clamp(0.25, 24.0) as f64 * 60.0)).ceil() as u64;
-                                if days == 1 { "1 dia".to_owned() } else { format!("{days} dias") }
-                            },
-                            _ => sc.daily_time_str.clone().unwrap_or_else(|| sc.total_time_str.clone()),
-                        };
-                        ui.add(egui::Label::new(RichText::new(&value).size(if value.chars().count() > 10 { 18.0 } else { 23.0 }).strong().color(pal.fg)).truncate()).on_hover_text(value);
-                        let (track, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 6.0), Sense::hover());
-                        ui.painter().rect_filled(track, 3.0, pal.border);
-                        let width = plan.bar_width(track.width());
-                        if width > 0.0 {
-                            ui.painter().rect_filled(Rect::from_min_size(track.min, Vec2::new(width, track.height())), 3.0, color);
-                        }
-                        for line in [
-                            format!("≈ {} enviadas", format_xp_number(plan.estimated_sent(sc))),
-                            format!("Faltam {} msgs", format_xp_number(sc.total_messages)),
-                        ] {
-                            ui.add(egui::Label::new(RichText::new(&line).size(12.0).color(pal.fg)).truncate())
+                            ui.label(
+                                RichText::new(format!("{name} · {} XP", sc.xp_per_msg))
+                                    .size(13.5)
+                                    .strong()
+                                    .color(color),
+                            );
+                            let value = match self.schedule_mode {
+                                _ if plan.mode == PlanMode::Reached => "Concluída".to_owned(),
+                                ScheduleMode::DailyHours => {
+                                    let days = (sc.total_minutes as f64
+                                        / (self.daily_hours.clamp(0.25, 24.0) as f64 * 60.0))
+                                        .ceil()
+                                        as u64;
+                                    if days == 1 {
+                                        "1 dia".to_owned()
+                                    } else {
+                                        format!("{days} dias")
+                                    }
+                                }
+                                _ => sc
+                                    .daily_time_str
+                                    .clone()
+                                    .unwrap_or_else(|| sc.total_time_str.clone()),
+                            };
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&value)
+                                        .size(if value.chars().count() > 10 {
+                                            18.0
+                                        } else {
+                                            23.0
+                                        })
+                                        .strong()
+                                        .color(pal.fg),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(value);
+                            let (track, _) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 6.0),
+                                Sense::hover(),
+                            );
+                            ui.painter().rect_filled(track, 3.0, pal.border);
+                            let width = plan.bar_width(track.width());
+                            if width > 0.0 {
+                                ui.painter().rect_filled(
+                                    Rect::from_min_size(
+                                        track.min,
+                                        Vec2::new(width, track.height()),
+                                    ),
+                                    3.0,
+                                    color,
+                                );
+                            }
+                            for line in [
+                                format!("≈ {} enviadas", format_xp_number(plan.estimated_sent(sc))),
+                                format!("Faltam {} msgs", format_xp_number(sc.total_messages)),
+                            ] {
+                                ui.add(
+                                    egui::Label::new(RichText::new(&line).size(12.0).color(pal.fg))
+                                        .truncate(),
+                                )
                                 .on_hover_text(plan.message_summary(sc, Lang::Pt));
-                        }
+                            }
                         });
                     });
             }
         });
-        if let Some(p)=self.progress.current() {
-            ui.label(RichText::new(p.estimate(crate::progress::today(),plan.abs_xp_difference)).size(12.0).color(pal.sec));
+        if let Some(p) = self.progress.current() {
+            ui.label(
+                RichText::new(p.estimate(crate::progress::today(), plan.abs_xp_difference))
+                    .size(12.0)
+                    .color(pal.sec),
+            );
         }
         if self.toast_until.is_some_and(|until| Instant::now() < until) {
-            ui.add(egui::Label::new(RichText::new(self.toast_text.as_deref().unwrap_or_default()).size(13.0)).truncate());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.toast_text.as_deref().unwrap_or_default()).size(13.0),
+                )
+                .truncate(),
+            );
         } else if let Some(ms) = &plan.next_milestone {
-            let detail = format!("Próximo cargo · {} (Nv. {}) · {} XP restantes · {}", ms.name, ms.level,
-                format_xp_number(ms.xp_remaining), format_minutes(ms.xp_remaining as f64 / 20.0, false));
-            ui.add(egui::Label::new(RichText::new(&detail).size(13.0).color(pal.orange)).truncate()).on_hover_text(detail);
+            let detail = format!(
+                "Próximo cargo · {} (Nv. {}) · {} XP restantes · {}",
+                ms.name,
+                ms.level,
+                format_xp_number(ms.xp_remaining),
+                format_minutes(ms.xp_remaining as f64 / 20.0, false)
+            );
+            ui.add(
+                egui::Label::new(RichText::new(&detail).size(13.0).color(pal.orange)).truncate(),
+            )
+            .on_hover_text(detail);
         } else {
             let note = match self.schedule_mode {
-                ScheduleMode::TargetDate => format!("Ritmo médio · {} msgs por dia", plan.medium.total_messages.div_ceil(u64::from(plan.days_remaining.max(1)))),
+                ScheduleMode::TargetDate => format!(
+                    "Ritmo médio · {} msgs por dia",
+                    plan.medium
+                        .total_messages
+                        .div_ceil(u64::from(plan.days_remaining.max(1)))
+                ),
                 ScheduleMode::DailyHours => "A data estimada considera o ritmo médio.".to_owned(),
                 ScheduleMode::Free => "O ritmo médio considera 20 XP por mensagem.".to_owned(),
             };
@@ -1658,27 +2138,38 @@ impl DynamicIslandApp {
         }
         ui.spacing_mut().item_spacing.y = 5.0;
         if !self.progress.profiles.is_empty() {
-            let mut selected=None;
-            ui.horizontal(|ui|{
+            let mut selected = None;
+            ui.horizontal(|ui| {
                 ui.label("Perfis salvos");
-                let idx=self.progress.active.unwrap_or(usize::MAX);
+                let idx = self.progress.active.unwrap_or(usize::MAX);
                 if ui.small_button("‹").clicked() {
-                    selected=Some(if idx==0 || idx==usize::MAX {self.progress.profiles.len()-1} else {idx-1});
+                    selected = Some(if idx == 0 || idx == usize::MAX {
+                        self.progress.profiles.len() - 1
+                    } else {
+                        idx - 1
+                    });
                 }
                 if ui.small_button("›").clicked() {
-                    selected=Some(idx.wrapping_add(1)%self.progress.profiles.len());
+                    selected = Some(idx.wrapping_add(1) % self.progress.profiles.len());
                 }
                 if ui.button("+ Novo").clicked() {
                     self.detach_profile();
                     self.discord_guild_id.clear();
-                    self.target_level=IslandConfig::default().target_level;
+                    self.target_level = IslandConfig::default().target_level;
                     self.rank_hint.clear();
                     self.mark_config_dirty();
                 }
-                let label=self.progress.current().map(|p|format!("{} · {}",p.name,p.username)).unwrap_or_else(||"Escolha com as setas".to_owned());
-                ui.add(egui::Label::new(&label).truncate()).on_hover_text(label);
+                let label = self
+                    .progress
+                    .current()
+                    .map(|p| format!("{} · {}", p.name, p.username))
+                    .unwrap_or_else(|| "Escolha com as setas".to_owned());
+                ui.add(egui::Label::new(&label).truncate())
+                    .on_hover_text(label);
             });
-            if let Some(i)=selected {self.switch_profile(i);}
+            if let Some(i) = selected {
+                self.switch_profile(i);
+            }
         }
         let connected = self.is_connected();
         let (status, color) = if self.waiting_for_mee6() {
@@ -1695,39 +2186,97 @@ impl DynamicIslandApp {
         ui.horizontal(|ui| {
             ui.label(RichText::new(status).size(13.0).strong().color(color));
             if let (Some(g), Some(rank)) = (&self.connected_guild_name, self.connected_rank) {
-                ui.add(egui::Label::new(RichText::new(format!("{g}  ·  #{rank}")).size(12.0).color(pal.fg)).truncate());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("{g}  ·  #{rank}"))
+                            .size(12.0)
+                            .color(pal.fg),
+                    )
+                    .truncate(),
+                );
             }
         });
         if let Some(error) = &self.sync_error {
             ui.label(RichText::new(error).size(11.0).color(pal.red));
         }
         if let Some(until) = self.retry_until.filter(|_| self.sync_rx.is_some()) {
-            let seconds = until.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u64;
-            ui.label(RichText::new(format!("Pausa do MEE6 · nova tentativa em {} min {:02} s", seconds / 60, seconds % 60)).size(11.5).color(pal.sec));
+            let seconds = until
+                .saturating_duration_since(Instant::now())
+                .as_secs_f32()
+                .ceil() as u64;
+            ui.label(
+                RichText::new(format!(
+                    "Pausa do MEE6 · nova tentativa em {} min {:02} s",
+                    seconds / 60,
+                    seconds % 60
+                ))
+                .size(11.5)
+                .color(pal.sec),
+            );
         } else if self.sync_rx.is_some() {
-            ui.label(RichText::new(format!("Consultando a partir de #{}…", format_xp_number(self.searching as u64))).size(11.5).color(pal.sec));
+            ui.label(
+                RichText::new(format!(
+                    "Consultando a partir de #{}…",
+                    format_xp_number(self.searching as u64)
+                ))
+                .size(11.5)
+                .color(pal.sec),
+            );
         } else if connected && self.sync_error.is_none() {
-            ui.label(RichText::new("Para trocar de conta, informe o @usuário ou ID do Discord e sincronize.").size(11.0).color(pal.sec));
+            ui.label(
+                RichText::new(
+                    "Para trocar de conta, informe o @usuário ou ID do Discord e sincronize.",
+                )
+                .size(11.0)
+                .color(pal.sec),
+            );
         } else if !connected {
-            ui.label(RichText::new("Cole o link do ranking ou o ID do servidor e informe seu @usuário.").size(11.0).color(pal.sec));
+            ui.label(
+                RichText::new("Cole o link do ranking ou o ID do servidor e informe seu @usuário.")
+                    .size(11.0)
+                    .color(pal.sec),
+            );
         }
         ui.add_space(2.0);
         let mut enter = false;
         let mut edited = false;
         for (title, hint, field) in [
-            ("Servidor", "Link do ranking MEE6 ou ID do servidor", &mut self.discord_guild_id),
-            ("Discord", "@usuário ou ID do Discord", &mut self.discord_user_query),
+            (
+                "Servidor",
+                "Link do ranking MEE6 ou ID do servidor",
+                &mut self.discord_guild_id,
+            ),
+            (
+                "Discord",
+                "@usuário ou ID do Discord",
+                &mut self.discord_user_query,
+            ),
         ] {
             ui.horizontal(|ui| {
-                let label = ui.add_sized([68.0, 29.0], egui::Label::new(RichText::new(title).size(12.0).color(pal.fg)));
+                let label = ui.add_sized(
+                    [68.0, 29.0],
+                    egui::Label::new(RichText::new(title).size(12.0).color(pal.fg)),
+                );
                 let width = (ui.available_width() - 68.0).max(60.0);
-                let input = ui.add_sized([width, 29.0], egui::TextEdit::singleline(field)
-                    .font(egui::FontId::proportional(12.0))
-                    .margin(egui::Margin::symmetric(9.0, 6.0))
-                    .vertical_align(egui::Align::Center).hint_text(hint)).labelled_by(label.id);
+                let input = ui
+                    .add_sized(
+                        [width, 29.0],
+                        egui::TextEdit::singleline(field)
+                            .font(egui::FontId::proportional(12.0))
+                            .margin(egui::Margin::symmetric(9.0, 6.0))
+                            .vertical_align(egui::Align::Center)
+                            .hint_text(hint),
+                    )
+                    .labelled_by(label.id);
                 edited |= input.changed();
                 enter |= input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if ui.add_sized([56.0, 28.0], egui::Button::new(RichText::new("Colar").size(11.5)).fill(pal.card_alt)).clicked() {
+                if ui
+                    .add_sized(
+                        [56.0, 28.0],
+                        egui::Button::new(RichText::new("Colar").size(11.5)).fill(pal.card_alt),
+                    )
+                    .clicked()
+                {
                     if let Ok(text) = Clipboard::new().and_then(|mut cb| cb.get_text()) {
                         if !text.trim().is_empty() {
                             *field = text.trim().to_owned();
@@ -1742,10 +2291,19 @@ impl DynamicIslandApp {
             self.rank_hint.clear();
         }
         ui.horizontal(|ui| {
-            let label = ui.add_sized([68.0, 29.0], egui::Label::new(RichText::new("Posição").size(12.0)));
-            let input = ui.add_sized([ui.available_width(), 29.0], egui::TextEdit::singleline(&mut self.rank_hint)
-                .font(FontId::proportional(12.0)).margin(egui::Margin::symmetric(9.0, 6.0))
-                .hint_text("Opcional · posição do /rank para acelerar a busca")).labelled_by(label.id);
+            let label = ui.add_sized(
+                [68.0, 29.0],
+                egui::Label::new(RichText::new("Posição").size(12.0)),
+            );
+            let input = ui
+                .add_sized(
+                    [ui.available_width(), 29.0],
+                    egui::TextEdit::singleline(&mut self.rank_hint)
+                        .font(FontId::proportional(12.0))
+                        .margin(egui::Margin::symmetric(9.0, 6.0))
+                        .hint_text("Opcional · posição do /rank para acelerar a busca"),
+                )
+                .labelled_by(label.id);
             edited |= input.changed();
             enter |= input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         });
@@ -1756,17 +2314,37 @@ impl DynamicIslandApp {
         }
         ui.add_space(2.0);
         ui.horizontal(|ui| {
-            if ui.checkbox(&mut self.auto_sync_discord, RichText::new("Atualizar a cada minuto").size(12.0)).changed() {
+            if ui
+                .checkbox(
+                    &mut self.auto_sync_discord,
+                    RichText::new("Atualizar a cada minuto").size(12.0),
+                )
+                .changed()
+            {
                 self.mark_config_dirty();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let caption = if self.sync_rx.is_some() { "Cancelar" } else if connected { "Sincronizar" } else { "Conectar" };
-                let button = egui::Button::new(RichText::new(caption).size(12.0).strong().color(if pal.is_light { Color32::WHITE } else { pal.bg }))
-                    .fill(pal.accent).rounding(9.0).min_size(Vec2::new(124.0, 29.0));
+                let caption = if self.sync_rx.is_some() {
+                    "Cancelar"
+                } else if connected {
+                    "Sincronizar"
+                } else {
+                    "Conectar"
+                };
+                let button = egui::Button::new(
+                    RichText::new(caption)
+                        .size(12.0)
+                        .strong()
+                        .color(if pal.is_light { Color32::WHITE } else { pal.bg }),
+                )
+                .fill(pal.accent)
+                .rounding(9.0)
+                .min_size(Vec2::new(124.0, 29.0));
                 let clicked = ui.add(button).clicked();
                 if clicked && self.sync_rx.is_some() {
                     self.sync_rx = None;
-                    self.sync_error = Some("Busca cancelada. Sincronize para tentar novamente.".into());
+                    self.sync_error =
+                        Some("Busca cancelada. Sincronize para tentar novamente.".into());
                 } else if clicked || enter {
                     self.mark_config_dirty();
                     self.start_discord_sync(true);
@@ -1776,10 +2354,18 @@ impl DynamicIslandApp {
         ui.separator();
         if let Some(ts) = self.last_sync_clock.clone() {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Última atualização às {ts}")).size(11.0).color(pal.sec));
+                ui.label(
+                    RichText::new(format!("Última atualização às {ts}"))
+                        .size(11.0)
+                        .color(pal.sec),
+                );
             });
         } else {
-            ui.label(RichText::new("Sem posição, a busca percorre o ranking público e pode demorar.").size(11.0).color(pal.sec));
+            ui.label(
+                RichText::new("Sem posição, a busca percorre o ranking público e pode demorar.")
+                    .size(11.0)
+                    .color(pal.sec),
+            );
         }
     }
 
@@ -2009,7 +2595,10 @@ impl DynamicIslandApp {
     fn tab_settings(&mut self, ui: &mut Ui, pal: IslandPalette) {
         ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
         ui.horizontal(|ui| {
-            ui.add_sized([84.0, 26.0], egui::Label::new(RichText::new("Tema").size(12.0)));
+            ui.add_sized(
+                [84.0, 26.0],
+                egui::Label::new(RichText::new("Tema").size(12.0)),
+            );
             for theme in IslandTheme::ALL {
                 let colors = theme.palette();
                 let (rect, response) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
@@ -2017,22 +2606,83 @@ impl DynamicIslandApp {
                 ui.painter().circle_filled(c, 10.0, colors.bg);
                 ui.painter().circle_filled(c, 5.5, colors.accent);
                 let selected = self.island_theme == theme;
-                ui.painter().circle_stroke(c, 11.0, Stroke::new(if selected { 2.0 } else { 1.0 },
-                    if selected { pal.accent } else if response.hovered() || response.has_focus() { pal.fg } else { pal.border }));
+                ui.painter().circle_stroke(
+                    c,
+                    11.0,
+                    Stroke::new(
+                        if selected { 2.0 } else { 1.0 },
+                        if selected {
+                            pal.accent
+                        } else if response.hovered() || response.has_focus() {
+                            pal.fg
+                        } else {
+                            pal.border
+                        },
+                    ),
+                );
                 if response.on_hover_text(theme.label()).clicked() {
                     self.island_theme = theme;
                     self.mark_config_dirty();
                 }
             }
-            ui.label(RichText::new(self.island_theme.label()).size(11.5).color(pal.sec));
+            ui.label(
+                RichText::new(self.island_theme.label())
+                    .size(11.5)
+                    .color(pal.sec),
+            );
         });
-        if choices(ui,pal,"Tamanho",&mut self.progress.size,[0,1,2],["Compacto","Médio","Grande"]) {self.mark_config_dirty();}
-        if ui.checkbox(&mut self.progress.game,"Modo jogo · ocultar a ilha em tela cheia").changed(){self.mark_config_dirty();}
-        let mut changed = choices(ui, pal, "Formato", &mut self.island_shape, IslandShape::ALL, ["Cápsula", "Recorte", "Windows"]);
-        changed |= choices(ui, pal, "Animação", &mut self.anim_style, AnimStyle::ALL, ["Padrão", "Suave", "Elástica", "Rápida"]);
-        changed |= choices(ui, pal, "Visualizador", &mut self.spectrum_style, SpectrumStyle::ALL, ["Barras", "Pulso", "Plasma"]);
+        if choices(
+            ui,
+            pal,
+            "Tamanho",
+            &mut self.progress.size,
+            [0, 1, 2],
+            ["Compacto", "Médio", "Grande"],
+        ) {
+            self.mark_config_dirty();
+        }
+        if ui
+            .checkbox(
+                &mut self.progress.game,
+                "Modo jogo · ocultar a ilha em tela cheia",
+            )
+            .changed()
+        {
+            self.mark_config_dirty();
+        }
+        let mut changed = choices(
+            ui,
+            pal,
+            "Formato",
+            &mut self.island_shape,
+            IslandShape::ALL,
+            ["Cápsula", "Recorte", "Windows"],
+        );
+        changed |= choices(
+            ui,
+            pal,
+            "Animação",
+            &mut self.anim_style,
+            AnimStyle::ALL,
+            ["Padrão", "Suave", "Elástica", "Rápida"],
+        );
+        changed |= choices(
+            ui,
+            pal,
+            "Visualizador",
+            &mut self.spectrum_style,
+            SpectrumStyle::ALL,
+            ["Barras", "Pulso", "Plasma"],
+        );
         let mut position = self.free_position.is_none().then_some(self.island_position);
-        if choices(ui, pal, "Posição", &mut position, IslandPosition::ALL.map(Some), ["Topo", "Esquerda", "Direita", "Embaixo"]) {
+        if choices(
+            ui,
+            pal,
+            "Posição",
+            &mut position,
+            IslandPosition::ALL.map(Some),
+            ["Topo", "Esquerda", "Direita", "Embaixo"],
+        ) {
             if let Some(pos) = position {
                 self.free_position = None;
                 self.island_position = pos;
@@ -2047,18 +2697,32 @@ impl DynamicIslandApp {
         };
         ui.label(RichText::new(hint).size(11.0).color(pal.sec));
         ui.separator();
-        if choices(ui, pal, "Lembrete", &mut self.confirm_message, [false, true], ["Automático · 70 s", "Confirmado · 60 s"]) {
+        if choices(
+            ui,
+            pal,
+            "Lembrete",
+            &mut self.confirm_message,
+            [false, true],
+            ["Automático · 70 s", "Confirmado · 60 s"],
+        ) {
             self.cancel_reminder();
             changed = true;
         }
         ui.horizontal(|ui| {
-            ui.add_sized([84.0, 24.0], egui::Label::new(RichText::new("Alerta").size(12.0)));
+            ui.add_sized(
+                [84.0, 24.0],
+                egui::Label::new(RichText::new("Alerta").size(12.0)),
+            );
             ui.visuals_mut().window_fill = pal.card;
             egui::ComboBox::from_id_salt("island_sound_cb")
-                .width(145.0).selected_text(RichText::new(self.alert_sound.label(self.lang)).size(11.5))
+                .width(145.0)
+                .selected_text(RichText::new(self.alert_sound.label(self.lang)).size(11.5))
                 .show_ui(ui, |ui| {
                     for sound in AlertSound::ALL {
-                        if ui.selectable_value(&mut self.alert_sound, sound, sound.label(self.lang)).changed() {
+                        if ui
+                            .selectable_value(&mut self.alert_sound, sound, sound.label(self.lang))
+                            .changed()
+                        {
                             changed = true;
                             sound::play_alert_sound(sound);
                         }
@@ -2069,18 +2733,34 @@ impl DynamicIslandApp {
             }
             ui.separator();
             for lang in Lang::ALL {
-                changed |= ui.selectable_value(&mut self.lang, lang, RichText::new(lang.code()).size(11.0)).on_hover_text("Idioma").changed();
+                changed |= ui
+                    .selectable_value(&mut self.lang, lang, RichText::new(lang.code()).size(11.0))
+                    .on_hover_text("Idioma")
+                    .changed();
             }
         });
         ui.horizontal(|ui| {
-            changed |= ui.checkbox(&mut self.hover_expand, RichText::new("Expandir ao passar o mouse").size(11.5)).changed();
+            changed |= ui
+                .checkbox(
+                    &mut self.hover_expand,
+                    RichText::new("Expandir ao passar o mouse").size(11.5),
+                )
+                .changed();
             ui.add_space(8.0);
-            if ui.checkbox(&mut self.run_on_startup, RichText::new("Iniciar com o Windows").size(11.5)).changed() {
+            if ui
+                .checkbox(
+                    &mut self.run_on_startup,
+                    RichText::new("Iniciar com o Windows").size(11.5),
+                )
+                .changed()
+            {
                 startup::set_run_on_startup(self.run_on_startup);
                 changed = true;
             }
         });
-        if changed { self.mark_config_dirty(); }
+        if changed {
+            self.mark_config_dirty();
+        }
     }
 
     /// Modo Interface Maior — tudo visível lado a lado, sempre no topo, 1 clique p/ voltar à Ilha
@@ -2102,7 +2782,11 @@ impl DynamicIslandApp {
         let mut root = ui.new_child(egui::UiBuilder::new().max_rect(inner));
 
         root.horizontal(|ui| {
-            let accent = if plan.mode == PlanMode::Regression { pal.red } else { pal.accent };
+            let accent = if plan.mode == PlanMode::Regression {
+                pal.red
+            } else {
+                pal.accent
+            };
             let (av_r, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
             self.paint_avatar(ui.painter(), av_r.center(), 13.0, pal, accent);
             ui.add_space(4.0);
@@ -2139,50 +2823,55 @@ impl DynamicIslandApp {
         });
 
         let drag_rect = Rect::from_min_size(inner.min, Vec2::new(inner.width() - 250.0, 30.0));
-        if root.interact(drag_rect, root.id().with("studio_drag"), Sense::drag()).drag_started() {
+        if root
+            .interact(drag_rect, root.id().with("studio_drag"), Sense::drag())
+            .drag_started()
+        {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
 
         root.add_space(10.0);
         self.update_banner(&mut root, pal);
 
-        egui::ScrollArea::both().auto_shrink([false, false]).show(&mut root, |root| {
-            root.set_min_width(900.0);
-            root.spacing_mut().item_spacing.x = 12.0;
-            root.columns(2, |cols| {
-                let card = egui::Frame::none()
-                    .fill(pal.card)
-                    .stroke(Stroke::new(1.0, pal.border))
-                    .rounding(Rounding::same(14.0))
-                    .inner_margin(egui::Margin::same(12.0));
-                for col in cols.iter_mut() {
-                    col.spacing_mut().item_spacing.x = 8.0;
-                }
-                card.show(&mut cols[0], |ui| {
-                    ui.set_min_width(ui.available_width());
-                    self.tab_connect_server(ui, pal);
-                });
-                cols[0].add_space(10.0);
-                card.show(&mut cols[0], |ui| {
-                    ui.set_min_width(ui.available_width());
-                    self.tab_settings(ui, pal);
-                });
-                card.show(&mut cols[1], |ui| {
-                    ui.set_min_width(ui.available_width());
-                    self.tab_live_xp(ui, pal, plan, alert_active);
-                });
-                cols[1].add_space(10.0);
-                card.show(&mut cols[1], |ui| {
-                    ui.set_min_width(ui.available_width());
-                    self.tab_forecasts(ui, pal, plan);
-                });
-                cols[1].add_space(10.0);
-                card.show(&mut cols[1], |ui| {
-                    ui.set_min_width(ui.available_width());
-                    self.tab_progress(ui,pal,plan);
+        egui::ScrollArea::both()
+            .auto_shrink([false, false])
+            .show(&mut root, |root| {
+                root.set_min_width(900.0);
+                root.spacing_mut().item_spacing.x = 12.0;
+                root.columns(2, |cols| {
+                    let card = egui::Frame::none()
+                        .fill(pal.card)
+                        .stroke(Stroke::new(1.0, pal.border))
+                        .rounding(Rounding::same(14.0))
+                        .inner_margin(egui::Margin::same(12.0));
+                    for col in cols.iter_mut() {
+                        col.spacing_mut().item_spacing.x = 8.0;
+                    }
+                    card.show(&mut cols[0], |ui| {
+                        ui.set_min_width(ui.available_width());
+                        self.tab_connect_server(ui, pal);
+                    });
+                    cols[0].add_space(10.0);
+                    card.show(&mut cols[0], |ui| {
+                        ui.set_min_width(ui.available_width());
+                        self.tab_settings(ui, pal);
+                    });
+                    card.show(&mut cols[1], |ui| {
+                        ui.set_min_width(ui.available_width());
+                        self.tab_live_xp(ui, pal, plan, alert_active);
+                    });
+                    cols[1].add_space(10.0);
+                    card.show(&mut cols[1], |ui| {
+                        ui.set_min_width(ui.available_width());
+                        self.tab_forecasts(ui, pal, plan);
+                    });
+                    cols[1].add_space(10.0);
+                    card.show(&mut cols[1], |ui| {
+                        ui.set_min_width(ui.available_width());
+                        self.tab_progress(ui, pal, plan);
+                    });
                 });
             });
-        });
     }
 }
 
@@ -2193,33 +2882,58 @@ fn paint_shell(painter: &egui::Painter, rect: Rect, corners: Rounding, bg: Color
     let width = (1.5 * scale).round().max(2.0) / scale;
     let inset = |r: f32| (r - width).max(0.0);
     let inner = Rounding {
-        nw: inset(corners.nw), ne: inset(corners.ne),
-        sw: inset(corners.sw), se: inset(corners.se),
+        nw: inset(corners.nw),
+        ne: inset(corners.ne),
+        sw: inset(corners.sw),
+        se: inset(corners.se),
     };
     painter.rect_filled(rect.expand(1.0 / scale), Rounding::ZERO, edge);
     painter.rect_filled(rect.shrink(width), inner, bg);
 }
 
 fn choices<T: Copy + PartialEq, const N: usize>(
-    ui: &mut Ui, pal: IslandPalette, title: &str, current: &mut T,
-    values: [T; N], labels: [&str; N],
+    ui: &mut Ui,
+    pal: IslandPalette,
+    title: &str,
+    current: &mut T,
+    values: [T; N],
+    labels: [&str; N],
 ) -> bool {
     ui.horizontal(|ui| {
-        ui.add_sized([84.0, 25.0], egui::Label::new(RichText::new(title).size(12.0)));
-        let width = ((ui.available_width() - (N - 1) as f32 * ui.spacing().item_spacing.x) / N as f32).floor();
+        ui.add_sized(
+            [84.0, 25.0],
+            egui::Label::new(RichText::new(title).size(12.0)),
+        );
+        let width = ((ui.available_width() - (N - 1) as f32 * ui.spacing().item_spacing.x)
+            / N as f32)
+            .floor();
         let mut changed = false;
         for (value, label) in values.into_iter().zip(labels) {
             let active = value == *current;
-            let button = egui::Button::new(RichText::new(label).size(11.5).color(if active { pal.fg } else { pal.sec }))
-                .rounding(8.0).stroke(if active { Stroke::new(1.0, pal.accent.linear_multiply(0.65)) } else { Stroke::NONE })
-                .fill(if active { pal.accent.linear_multiply(0.22) } else { pal.card_alt });
+            let button = egui::Button::new(RichText::new(label).size(11.5).color(if active {
+                pal.fg
+            } else {
+                pal.sec
+            }))
+            .rounding(8.0)
+            .stroke(if active {
+                Stroke::new(1.0, pal.accent.linear_multiply(0.65))
+            } else {
+                Stroke::NONE
+            })
+            .fill(if active {
+                pal.accent.linear_multiply(0.22)
+            } else {
+                pal.card_alt
+            });
             if ui.add_sized([width.max(36.0), 25.0], button).clicked() && !active {
                 *current = value;
                 changed = true;
             }
         }
         changed
-    }).inner
+    })
+    .inner
 }
 
 fn compact_xp(v: u64) -> String {
@@ -2234,15 +2948,19 @@ fn compact_xp(v: u64) -> String {
 
 #[cfg(windows)]
 fn fullscreen_active() -> bool {
-    #[link(name="shell32")]
-    extern "system" {fn SHQueryUserNotificationState(state:*mut i32)->i32;}
-    let mut state=0;
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHQueryUserNotificationState(state: *mut i32) -> i32;
+    }
+    let mut state = 0;
     // QUNS_BUSY (tela cheia) e QUNS_RUNNING_D3D_FULL_SCREEN.
-    unsafe {SHQueryUserNotificationState(&mut state)==0 && matches!(state,2|3)}
+    unsafe { SHQueryUserNotificationState(&mut state) == 0 && matches!(state, 2 | 3) }
 }
 
 #[cfg(not(windows))]
-fn fullscreen_active()->bool {false}
+fn fullscreen_active() -> bool {
+    false
+}
 
 impl eframe::App for DynamicIslandApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -2259,18 +2977,32 @@ impl eframe::App for DynamicIslandApp {
         let dt = elapsed.as_secs_f32().clamp(0.001, 0.05);
         self.last_frame = now;
 
-        if let Some(end)=self.level_until {
-            let left=end.saturating_duration_since(now).as_secs_f32();
-            if left<=0.0 {self.level_until=None;}
-            else if !self.hidden_for_game {
-                let fade=(left*3.0).min((4.0-left)*4.0).clamp(0.0,1.0);
-                let rect=if self.studio_mode {ctx.screen_rect()} else {self.current_island_rect(self.physics.width.value,self.physics.height.value)};
-                let center=rect.center_top()+Vec2::new(0.0,rect.height().min(40.0)*0.5);
-                let banner=Rect::from_center_size(center,Vec2::new(206.0,28.0));
-                let painter=ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip,egui::Id::new("new_level")));
-                let pal=self.island_theme.palette();
-                painter.rect_filled(banner,14.0,pal.green.linear_multiply(fade));
-                painter.text(center,Align2::CENTER_CENTER,format!("★  Subiu para o nível {}!",self.current_level),FontId::proportional(14.0),Color32::BLACK.linear_multiply(fade));
+        if let Some(end) = self.level_until {
+            let left = end.saturating_duration_since(now).as_secs_f32();
+            if left <= 0.0 {
+                self.level_until = None;
+            } else if !self.hidden_for_game {
+                let fade = (left * 3.0).min((4.0 - left) * 4.0).clamp(0.0, 1.0);
+                let rect = if self.studio_mode {
+                    ctx.screen_rect()
+                } else {
+                    self.current_island_rect(self.physics.width.value, self.physics.height.value)
+                };
+                let center = rect.center_top() + Vec2::new(0.0, rect.height().min(40.0) * 0.5);
+                let banner = Rect::from_center_size(center, Vec2::new(206.0, 28.0));
+                let painter = ctx.layer_painter(egui::LayerId::new(
+                    egui::Order::Tooltip,
+                    egui::Id::new("new_level"),
+                ));
+                let pal = self.island_theme.palette();
+                painter.rect_filled(banner, 14.0, pal.green.linear_multiply(fade));
+                painter.text(
+                    center,
+                    Align2::CENTER_CENTER,
+                    format!("★  Subiu para o nível {}!", self.current_level),
+                    FontId::proportional(14.0),
+                    Color32::BLACK.linear_multiply(fade),
+                );
             }
         }
         self.position_window(ctx);
@@ -2278,7 +3010,9 @@ impl eframe::App for DynamicIslandApp {
         self.poll_updates(ctx);
         self.tick_cooldown(elapsed);
         self.flush_config_if_needed(false);
-        if self.game_and_scale(ctx) {return;}
+        if self.game_and_scale(ctx) {
+            return;
+        }
 
         let mut raw_scroll_y = 0.0_f32;
         ctx.input(|i| {
@@ -2314,7 +3048,11 @@ impl eframe::App for DynamicIslandApp {
         visuals.override_text_color = Some(pal.fg);
         visuals.extreme_bg_color = pal.card;
         visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, pal.border);
-        for state in [&mut visuals.widgets.inactive, &mut visuals.widgets.hovered, &mut visuals.widgets.active] {
+        for state in [
+            &mut visuals.widgets.inactive,
+            &mut visuals.widgets.hovered,
+            &mut visuals.widgets.active,
+        ] {
             state.rounding = Rounding::same(7.0);
             state.bg_stroke = Stroke::NONE;
             state.fg_stroke.color = pal.fg;
@@ -2328,10 +3066,11 @@ impl eframe::App for DynamicIslandApp {
         ctx.set_visuals(visuals);
 
         let plan = self.build_plan();
-        let alert_active = self.reminder == Reminder::Waiting || self
-            .alert_flash_until
-            .map(|t| Instant::now() < t)
-            .unwrap_or(false);
+        let alert_active = self.reminder == Reminder::Waiting
+            || self
+                .alert_flash_until
+                .map(|t| Instant::now() < t)
+                .unwrap_or(false);
 
         if self.studio_mode {
             egui::CentralPanel::default()
@@ -2339,7 +3078,13 @@ impl eframe::App for DynamicIslandApp {
                 .show(ctx, |ui| {
                     self.ui_studio_mode(ctx, ui, pal, &plan, alert_active);
                 });
-            ctx.request_repaint_after(StdDuration::from_millis(if self.reminder.running() || (self.sync_rx.is_some() && !self.waiting_for_mee6()) { 16 } else { 60 }));
+            ctx.request_repaint_after(StdDuration::from_millis(
+                if self.reminder.running() || (self.sync_rx.is_some() && !self.waiting_for_mee6()) {
+                    16
+                } else {
+                    60
+                },
+            ));
             return;
         }
 
@@ -2368,7 +3113,9 @@ impl eframe::App for DynamicIslandApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(Color32::TRANSPARENT))
             .show(ctx, |ui| {
-                if let Some(tab) = self.paint_island_chrome(ui, island_rect, pal, &plan, alert_active) {
+                if let Some(tab) =
+                    self.paint_island_chrome(ui, island_rect, pal, &plan, alert_active)
+                {
                     self.active_tab = tab;
                 }
 
@@ -2382,20 +3129,40 @@ impl eframe::App for DynamicIslandApp {
         if animating || self.reminder.warning() {
             ctx.request_repaint_after(StdDuration::from_millis(8));
         } else {
-            ctx.request_repaint_after(StdDuration::from_millis(if (self.sync_rx.is_some() && !self.waiting_for_mee6()) || self.reminder.running() { 24 } else { 40 }));
+            ctx.request_repaint_after(StdDuration::from_millis(
+                if (self.sync_rx.is_some() && !self.waiting_for_mee6()) || self.reminder.running() {
+                    24
+                } else {
+                    40
+                },
+            ));
         }
     }
 }
 
 #[cfg(windows)]
-fn apply_window_round_region(hwnd: windows::Win32::Foundation::HWND, left: i32, top: i32, right: i32, bottom: i32, radius: i32, flat_top: bool) -> bool {
+fn apply_window_round_region(
+    hwnd: windows::Win32::Foundation::HWND,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    radius: i32,
+    flat_top: bool,
+) -> bool {
     use windows::Win32::Graphics::Gdi::{
         CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_OR,
     };
     unsafe {
         let diam = (radius * 2).max(2);
-        let rgn = if right<=left || bottom<=top {CreateRectRgn(0,0,0,0)} else {CreateRoundRectRgn(left, top, right + 1, bottom + 1, diam, diam)};
-        if rgn.0.is_null() { return false; }
+        let rgn = if right <= left || bottom <= top {
+            CreateRectRgn(0, 0, 0, 0)
+        } else {
+            CreateRoundRectRgn(left, top, right + 1, bottom + 1, diam, diam)
+        };
+        if rgn.0.is_null() {
+            return false;
+        }
         if flat_top {
             let top_h = ((bottom - top) / 2).max(radius);
             let top_rgn = CreateRectRgn(left, top, right, top + top_h);
@@ -2441,4 +3208,3 @@ fn get_primary_screen_size() -> (i32, i32) {
 fn get_primary_screen_size() -> (i32, i32) {
     (1920, 1080)
 }
-
