@@ -42,7 +42,23 @@ enum Reminder {
     Waiting,
 }
 
+#[test]
+fn cancel_stops_all_reminder_states() {
+    for confirmed in [true, false] {
+        for mut timer in [Reminder::Running(StdDuration::from_secs(1)), Reminder::Paused(AUTO_INTERVAL), Reminder::Waiting] {
+            timer.cancel();
+            assert!(!timer.advance(AUTO_INTERVAL, confirmed));
+            assert_eq!(timer, Reminder::Idle);
+            assert_eq!(timer.click(confirmed), Reminder::Running(if confirmed { CONFIRMED_INTERVAL } else { AUTO_INTERVAL }));
+        }
+    }
+}
+
 impl Reminder {
+    fn cancel(&mut self) {
+        *self = Self::Idle;
+    }
+
     fn click(self, confirmed: bool) -> Self {
         match self {
             Self::Idle | Self::Waiting => Self::Running(if confirmed { CONFIRMED_INTERVAL } else { AUTO_INTERVAL }),
@@ -74,6 +90,27 @@ impl Reminder {
             Self::Paused(left) => format!("▶ {}", reminder_text(left)),
         }
     }
+}
+
+fn forecast_image(plan: &XPPlan, avatar: Option<&image::RgbaImage>, lang: Lang) -> Result<arboard::ImageData<'static>, String> {
+    use crate::renderer::{render_infographic, FontPack, pixmap_to_straight_rgba};
+    use crate::theme::{ChartLayout, ChartTheme, ExportFormat};
+    let pm = render_infographic(plan, avatar, &FontPack::load()?, lang,
+        ChartTheme::Midnight, ChartLayout::BentoGrid, ExportFormat::Square1x1);
+    Ok(arboard::ImageData {
+        width: pm.width() as usize,
+        height: pm.height() as usize,
+        bytes: pixmap_to_straight_rgba(&pm).into(),
+    })
+}
+
+#[test]
+fn forecast_image_has_full_rgba_buffer() {
+    let plan = calculate_xp_plan("Alex", 23, 116, 30, DeadlineMode::DailyHours(2.0), None, 10, Lang::Pt, &[]);
+    let img = forecast_image(&plan, None, Lang::Pt).unwrap();
+    assert_eq!((img.width, img.height), (1080, 1080));
+    assert_eq!(img.bytes.len(), 1080 * 1080 * 4);
+    assert!(img.bytes.chunks_exact(4).any(|p| p[0] > 200 && p[3] == 255));
 }
 
 fn reminder_text(remaining: StdDuration) -> String {
@@ -193,6 +230,7 @@ pub struct DynamicIslandApp {
     deadline_minute: u32,
     daily_hours: f32,
     milestones: Vec<Milestone>,
+    avatar: Option<image::RgbaImage>,
     avatar_tex: Option<TextureHandle>,
 
     // Lembrete recorrente de mensagem
@@ -291,6 +329,7 @@ impl DynamicIslandApp {
             deadline_minute: cfg.deadline_minute,
             daily_hours: cfg.daily_hours,
             milestones: cfg.milestones,
+            avatar: None,
             avatar_tex: None,
 
             reminder: Reminder::Idle,
@@ -564,7 +603,8 @@ impl DynamicIslandApp {
                             self.milestones = data.role_milestones;
                         }
                         self.avatar_tex = None;
-                        if let Some(av) = data.avatar {
+                        self.avatar = data.avatar;
+                        if let Some(av) = &self.avatar {
                             let cimg = ColorImage::from_rgba_unmultiplied(
                                 [av.width() as usize, av.height() as usize],
                                 av.as_raw(),
@@ -674,13 +714,10 @@ impl DynamicIslandApp {
         });
     }
 
-    fn copy_discord_text(&mut self, plan: &XPPlan) {
-        let md = build_discord_markdown(plan, self.lang);
-        if let Ok(mut cb) = Clipboard::new() {
-            if cb.set_text(md).is_ok() {
-                self.show_toast("Previsão copiada para o Discord!", 75.0);
-            }
-        }
+    fn cancel_reminder(&mut self) {
+        self.reminder.cancel();
+        self.alert_flash_until = None;
+        self.toast_until = None;
     }
 
     fn begin_drag(&mut self, response: &egui::Response, rect: Rect) {
@@ -1212,7 +1249,7 @@ impl DynamicIslandApp {
         match self.active_tab {
             0 => self.tab_live_xp(&mut child_ui, pal, plan, alert_active),
             1 => self.tab_forecasts(&mut child_ui, pal, plan),
-            2 => self.tab_connect_server(&mut child_ui, pal, plan),
+            2 => self.tab_connect_server(&mut child_ui, pal),
             _ => self.tab_settings(&mut child_ui, pal),
         }
     }
@@ -1390,7 +1427,7 @@ impl DynamicIslandApp {
 
         ui.add_space(6.0);
 
-        // Rodapé funcional: Previsão rápida + Lembrete opcional + Copiar Discord
+        // Rodapé funcional: Previsão rápida + Lembrete opcional
         ui.horizontal(|ui| {
             egui::Frame::none()
                 .fill(pal.card_alt)
@@ -1409,12 +1446,12 @@ impl DynamicIslandApp {
                 });
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let copy_b = egui::Button::new(RichText::new("Copiar").size(12.5).color(pal.fg))
-                    .fill(pal.card_alt)
-                    .rounding(Rounding::same(11.0))
-                    .min_size(Vec2::new(30.0, 28.0));
-                if ui.add(copy_b).on_hover_text("Copiar previsão para o Discord").clicked() {
-                    self.copy_discord_text(plan);
+                if self.reminder != Reminder::Idle {
+                    let cancel = egui::Button::new(RichText::new("Cancelar").size(12.0).color(pal.red))
+                        .fill(pal.card_alt).rounding(11.0).min_size(Vec2::new(62.0, 28.0));
+                    if ui.add(cancel).on_hover_text("Parar e zerar o cronômetro").clicked() {
+                        self.cancel_reminder();
+                    }
                 }
 
                 let bright = self.reminder.warning() || self.reminder == Reminder::Waiting;
@@ -1438,127 +1475,54 @@ impl DynamicIslandApp {
 
     /// Dashboard 1 — Previsões detalhadas (25 / 20 / 15 XP/msg) + Cronograma + Cargos do Servidor
     fn tab_forecasts(&mut self, ui: &mut Ui, pal: IslandPalette, plan: &XPPlan) {
+        ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!("Previsão para o Nível {}", plan.target_level))
-                    .size(13.0)
-                    .strong()
-                    .color(pal.fg),
-            );
+            ui.label(RichText::new("Nível alvo").strong());
+            if ui.add(egui::DragValue::new(&mut self.target_level).range(0..=999)).changed() {
+                self.mark_config_dirty();
+            }
+            ui.label(RichText::new(format!("{} XP", format_xp_number(plan.abs_xp_difference))).size(11.0).color(pal.sec));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut self.target_level)
-                            .prefix("Meta: Nv. ")
-                            .range(0..=999),
-                    )
-                    .changed()
-                {
-                    self.mark_config_dirty();
+                let valid = self.schedule_mode != ScheduleMode::TargetDate || (plan.has_deadline && !plan.deadline_expired);
+                let image = ui.add_enabled(valid, egui::Button::new(RichText::new("Copiar imagem").size(11.5).color(pal.fg))
+                    .fill(pal.accent.linear_multiply(0.32)).rounding(8.0).min_size(Vec2::new(96.0, 25.0))).clicked();
+                let text = ui.add_enabled(valid, egui::Button::new(RichText::new("Copiar resumo").size(11.5))
+                    .fill(pal.card_alt).rounding(8.0).min_size(Vec2::new(94.0, 25.0))).clicked();
+                if image || text {
+                    let result = if image {
+                        forecast_image(plan, self.avatar.as_ref(), self.lang).and_then(|img|
+                            Clipboard::new().and_then(|mut cb| cb.set_image(img)).map_err(|e| e.to_string()))
+                    } else {
+                        Clipboard::new().and_then(|mut cb| cb.set_text(build_discord_markdown(plan, self.lang))).map_err(|e| e.to_string())
+                    };
+                    self.show_toast(if result.is_err() { "Falha ao copiar. Tente novamente." }
+                        else if image { "Imagem copiada! Cole com Ctrl+V." }
+                        else { "Resumo copiado! Cole com Ctrl+V." }, 30.0);
                 }
             });
         });
-
-        ui.add_space(5.0);
-
-        let tiles = [
-            ("RÁPIDO • 25 XP", &plan.optimistic, pal.green, 1.0_f32),
-            ("MÉDIO • 20 XP", &plan.medium, pal.accent, 0.78_f32),
-            ("LENTO • 15 XP", &plan.conservative, pal.orange, 0.56_f32),
-        ];
-
-        ui.columns(3, |cols| {
-            for (idx, (title, sc, col, bar_ratio)) in tiles.iter().enumerate() {
-                egui::Frame::none()
-                    .fill(if self.studio_mode { pal.bg } else { pal.card })
-                    .stroke(Stroke::new(1.0_f32, pal.border))
-                    .rounding(Rounding::same(12.0))
-                    .inner_margin(egui::Margin::same(9.0))
-                    .show(&mut cols[idx], |ui| {
-                        ui.label(RichText::new(*title).size(9.5).strong().color(*col));
-                        ui.add_space(2.0);
-                        let main_val = if let Some(dstr) = &sc.daily_time_str {
-                            dstr.clone()
-                        } else {
-                            sc.total_time_str.clone()
-                        };
-                        ui.label(RichText::new(main_val).size(14.5).strong().color(pal.fg));
-                        ui.label(
-                            RichText::new(format!("{} msgs", sc.total_messages))
-                                .size(10.5)
-                                .color(pal.sec),
-                        );
-                        ui.add_space(4.0);
-                        let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), Sense::hover());
-                        ui.painter().rect_filled(r, Rounding::same(2.0), pal.card_alt);
-                        let fill = Rect::from_min_size(r.min, Vec2::new(r.width() * bar_ratio, 4.0));
-                        ui.painter().rect_filled(fill, Rounding::same(2.0), *col);
-                    });
+        if choices(ui, pal, "Calcular por", &mut self.schedule_mode,
+            [ScheduleMode::Free, ScheduleMode::DailyHours, ScheduleMode::TargetDate],
+            ["Tempo total", "Horas por dia", "Data limite"]) {
+            self.mark_config_dirty();
+        }
+        match self.schedule_mode {
+            ScheduleMode::Free => {
+                ui.label(RichText::new("Tempo de atividade com 1 mensagem válida por minuto").size(11.0).color(pal.sec));
             }
-        });
-
-        ui.add_space(8.0);
-
-        egui::Frame::none()
-            .fill(if self.studio_mode { pal.bg } else { pal.card })
-            .stroke(Stroke::new(1.0_f32, pal.border))
-            .rounding(Rounding::same(12.0))
-            .inner_margin(egui::Margin::same(10.0))
-            .show(ui, |ui| {
+            ScheduleMode::DailyHours => {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Modo:").size(11.5).strong().color(pal.fg));
-                    for (m, lbl) in [
-                        (ScheduleMode::Free, "Tempo Total"),
-                        (ScheduleMode::DailyHours, "Horas/Dia"),
-                        (ScheduleMode::TargetDate, "Data Limite"),
-                    ] {
-                        let active = self.schedule_mode == m;
-                        let btn = egui::Button::new(
-                            RichText::new(lbl)
-                                .size(10.8)
-                                .color(if active { Color32::WHITE } else { pal.sec }),
-                        )
-                        .fill(if active { pal.accent } else { pal.card_alt })
-                        .rounding(Rounding::same(8.0));
-                        if ui.add(btn).clicked() {
-                            self.schedule_mode = m;
-                            self.mark_config_dirty();
-                        }
+                    ui.label(RichText::new("Por dia").size(11.0));
+                    if ui.add(egui::Slider::new(&mut self.daily_hours, 0.25..=16.0).step_by(0.25).suffix(" h")).changed() {
+                        self.mark_config_dirty();
                     }
+                    ui.add(egui::Label::new(RichText::new(&plan.subtitle_text).size(10.5).color(pal.green)).truncate()).on_hover_text(&plan.subtitle_text);
                 });
-
-                ui.add_space(5.0);
-                match self.schedule_mode {
-                    ScheduleMode::Free => {
-                        ui.label(
-                            RichText::new(format!(
-                                "Tempo total estimado: {} ({} mensagens válidas)",
-                                plan.medium.total_time_str, plan.medium.total_messages
-                            ))
-                            .size(11.2)
-                            .color(pal.sec),
-                        );
-                    }
-                    ScheduleMode::DailyHours => {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Converso por dia:").size(11.0).color(pal.sec));
-                            if ui
-                                .add(egui::Slider::new(&mut self.daily_hours, 0.25..=16.0).step_by(0.25).suffix("h"))
-                                .changed()
-                            {
-                                self.mark_config_dirty();
-                            }
-                        });
-                        ui.label(
-                            RichText::new(format!("🎯 {}", plan.subtitle_text))
-                                .size(11.5)
-                                .strong()
-                                .color(pal.green),
-                        );
-                    }
-                    ScheduleMode::TargetDate => {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Chegar até:").size(11.0).color(pal.sec));
+            }
+            ScheduleMode::TargetDate => {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    ui.label(RichText::new("Chegar até").size(11.0));
                             if ui.add(egui::DragValue::new(&mut self.deadline_day).range(1..=31)).changed() { self.mark_config_dirty(); }
                             ui.label("/");
                             if ui.add(egui::DragValue::new(&mut self.deadline_month).range(1..=12)).changed() { self.mark_config_dirty(); }
@@ -1568,30 +1532,48 @@ impl DynamicIslandApp {
                             if ui.add(egui::DragValue::new(&mut self.deadline_hour).range(0..=23)).changed() { self.mark_config_dirty(); }
                             ui.label(":");
                             if ui.add(egui::DragValue::new(&mut self.deadline_minute).range(0..=59)).changed() { self.mark_config_dirty(); }
-                        });
-                    }
+                });
+                if !plan.has_deadline || plan.deadline_expired {
+                    ui.colored_label(pal.orange, "Escolha uma data e hora válidas no futuro.");
+                    return;
                 }
-            });
-
-        if let Some(ms) = &plan.next_milestone {
-            ui.add_space(6.0);
-            let mins = (ms.xp_remaining as f64) / 20.0;
-            ui.label(
-                RichText::new(format!(
-                    "★ Próximo cargo do servidor: {} (Nv. {}) — faltam {} XP ({})",
-                    ms.name,
-                    ms.level,
-                    format_xp_number(ms.xp_remaining),
-                    format_minutes(mins, false)
-                ))
-                .size(10.8)
-                .color(pal.orange),
-            );
+            }
+        }
+        ui.columns(3, |cols| {
+            for (col, (name, sc, color)) in cols.iter_mut().zip([
+                ("Rápido", &plan.optimistic, pal.green),
+                ("Médio", &plan.medium, pal.accent),
+                ("Lento", &plan.conservative, pal.orange),
+            ]) {
+                egui::Frame::none().fill(if self.studio_mode { pal.bg } else { pal.card })
+                    .stroke(Stroke::new(1.0, pal.border)).rounding(11.0).inner_margin(7.0)
+                    .show(col, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(RichText::new(format!("{name} · {} XP", sc.xp_per_msg)).size(11.0).strong().color(color));
+                        let value = match self.schedule_mode {
+                            ScheduleMode::DailyHours => {
+                                let days = (sc.total_minutes as f64 / (self.daily_hours.clamp(0.25, 24.0) as f64 * 60.0)).ceil() as u64;
+                                if days == 1 { "1 dia".to_owned() } else { format!("{days} dias") }
+                            },
+                            _ => sc.daily_time_str.clone().unwrap_or_else(|| sc.total_time_str.clone()),
+                        };
+                        ui.add(egui::Label::new(RichText::new(&value).size(14.0).strong().color(pal.fg)).truncate()).on_hover_text(value);
+                        ui.label(RichText::new(format!("{} msgs no total", format_xp_number(sc.total_messages))).size(10.0).color(pal.sec));
+                    });
+            }
+        });
+        if self.toast_until.is_some_and(|until| Instant::now() < until) {
+            ui.add(egui::Label::new(RichText::new(self.toast_text.as_deref().unwrap_or_default()).size(11.0)).truncate());
+        } else if let Some(ms) = &plan.next_milestone {
+            let detail = format!("Próximo cargo · {} (Nv. {}) · {} XP restantes · {}", ms.name, ms.level,
+                format_xp_number(ms.xp_remaining), format_minutes(ms.xp_remaining as f64 / 20.0, false));
+            ui.add(egui::Label::new(RichText::new(&detail).size(11.0).color(pal.orange)).truncate()).on_hover_text(detail);
         }
     }
 
     /// Dashboard 2 — Conexão Guiada e Super Fácil com o Servidor MEE6
-    fn tab_connect_server(&mut self, ui: &mut Ui, pal: IslandPalette, plan: &XPPlan) {
+    fn tab_connect_server(&mut self, ui: &mut Ui, pal: IslandPalette) {
         if self.studio_mode {
             ui.visuals_mut().extreme_bg_color = pal.bg;
         }
@@ -1695,11 +1677,6 @@ impl DynamicIslandApp {
         if let Some(ts) = self.last_sync_clock.clone() {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("Última atualização às {ts}")).size(11.0).color(pal.sec));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(RichText::new("Copiar resumo").size(11.5)).clicked() {
-                        self.copy_discord_text(plan);
-                    }
-                });
             });
         } else {
             ui.label(RichText::new("Sem posição, a busca percorre o ranking público e pode demorar.").size(11.0).color(pal.sec));
@@ -1746,8 +1723,7 @@ impl DynamicIslandApp {
         ui.label(RichText::new(hint).size(11.0).color(pal.sec));
         ui.separator();
         if choices(ui, pal, "Lembrete", &mut self.confirm_message, [false, true], ["Automático · 70 s", "Confirmado · 60 s"]) {
-            self.reminder = Reminder::Idle;
-            self.alert_flash_until = None;
+            self.cancel_reminder();
             changed = true;
         }
         ui.horizontal(|ui| {
@@ -1859,7 +1835,7 @@ impl DynamicIslandApp {
                 }
                 card.show(&mut cols[0], |ui| {
                     ui.set_min_width(ui.available_width());
-                    self.tab_connect_server(ui, pal, plan);
+                    self.tab_connect_server(ui, pal);
                 });
                 cols[0].add_space(10.0);
                 card.show(&mut cols[0], |ui| {
