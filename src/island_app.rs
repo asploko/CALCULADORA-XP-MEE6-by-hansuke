@@ -114,7 +114,7 @@ fn forecast_image(plan: &XPPlan, avatar: Option<&image::RgbaImage>, lang: Lang) 
 
 #[test]
 fn forecast_image_has_full_rgba_buffer() {
-    let plan = calculate_xp_plan("Alex", 23, 116, 30, DeadlineMode::DailyHours(2.0), None, 10, Lang::Pt, &[]);
+    let plan = calculate_xp_plan("Alex", 23, 116, crate::math::Target::AtLeast(30), DeadlineMode::DailyHours(2.0), None, 10, Lang::Pt, &[]);
     let img = forecast_image(&plan, None, Lang::Pt).unwrap();
     assert_eq!((img.width, img.height), (1080, 1080));
     assert_eq!(img.bytes.len(), 1080 * 1080 * 4);
@@ -552,7 +552,7 @@ impl DynamicIslandApp {
             &self.username,
             self.current_level,
             self.current_xp,
-            self.target_level,
+            crate::math::Target::AtLeast(self.target_level),
             mode,
             None,
             10,
@@ -625,9 +625,6 @@ impl DynamicIslandApp {
                         self.username = data.username;
                         self.current_level = data.level;
                         self.current_xp = data.current_xp;
-                        if self.target_level <= data.level {
-                            self.target_level = (data.level + 5).min(999);
-                        }
                         if !data.role_milestones.is_empty() {
                             self.milestones = data.role_milestones;
                         }
@@ -861,7 +858,7 @@ impl DynamicIslandApp {
         if self.expanded {
             let (w, h) = match self.active_tab {
                 0 => (504.0, 214.0), // Live XP & Meta rápida
-                1 => (510.0, 330.0), // Previsões & Cronograma
+                1 => (510.0, 368.0), // Previsões & Cronograma
                 2 => (504.0, if self.sync_error.is_some() { 366.0 } else { 338.0 }), // Conectar Servidor MEE6
                 4 => (504.0, 348.0),
                 _ => (504.0, 394.0), // Aparência & Sistema
@@ -1516,12 +1513,12 @@ impl DynamicIslandApp {
             if ui.add(egui::DragValue::new(&mut self.target_level).prefix("Nv. ").range(0..=999)).changed() {
                 self.mark_config_dirty();
             }
-            let xp = format!("{} XP", format_xp_number(plan.abs_xp_difference));
+            let xp = if plan.mode == PlanMode::Reached { "Meta atingida".into() } else { format!("{} XP", format_xp_number(plan.abs_xp_difference)) };
             ui.add_sized([if self.studio_mode { 86.0 } else { 110.0 }, 27.0],
                 egui::Label::new(RichText::new(&xp).size(13.0).color(pal.sec)).truncate())
                 .on_hover_text(format!("Diferença até a meta · {xp}"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let valid = self.schedule_mode != ScheduleMode::TargetDate || (plan.has_deadline && !plan.deadline_expired);
+                let valid = plan.mode == PlanMode::Reached || self.schedule_mode != ScheduleMode::TargetDate || (plan.has_deadline && !plan.deadline_expired);
                 let image = ui.add_enabled(valid, egui::Button::new(RichText::new("Copiar imagem").size(12.5).color(pal.fg))
                     .fill(pal.accent.linear_multiply(0.32)).rounding(8.0).min_size(Vec2::new(104.0, 31.0))).clicked();
                 let text = ui.add_enabled(valid, egui::Button::new(RichText::new("Copiar resumo").size(12.5))
@@ -1583,12 +1580,17 @@ impl DynamicIslandApp {
                             ui.label(":");
                             if ui.add(egui::DragValue::new(&mut self.deadline_minute).range(0..=59)).changed() { self.mark_config_dirty(); }
                 });
-                if !plan.has_deadline || plan.deadline_expired {
+                if plan.mode != PlanMode::Reached && (!plan.has_deadline || plan.deadline_expired) {
                     ui.colored_label(pal.orange, "Escolha uma data e hora válidas no futuro.");
                     return;
                 }
             }
         }
+        ui.spacing_mut().item_spacing.y = 5.0;
+        let status = format!("{:.1}% da meta · {} XP acumulados · Mensagens estimadas",
+            plan.progress_percent, format_xp_number(plan.current_total_xp));
+        ui.add(egui::Label::new(RichText::new(&status).size(12.0).color(pal.sec)).truncate())
+            .on_hover_text("O XP é o total desde o nível zero. O app não conta mensagens no Discord.");
         ui.columns(3, |cols| {
             for (col, (name, sc, color)) in cols.iter_mut().zip([
                 ("Rápido", &plan.optimistic, pal.green),
@@ -1605,6 +1607,7 @@ impl DynamicIslandApp {
                         ui.vertical_centered(|ui| {
                         ui.label(RichText::new(format!("{name} · {} XP", sc.xp_per_msg)).size(13.5).strong().color(color));
                         let value = match self.schedule_mode {
+                            _ if plan.mode == PlanMode::Reached => "Concluída".to_owned(),
                             ScheduleMode::DailyHours => {
                                 let days = (sc.total_minutes as f64 / (self.daily_hours.clamp(0.25, 24.0) as f64 * 60.0)).ceil() as u64;
                                 if days == 1 { "1 dia".to_owned() } else { format!("{days} dias") }
@@ -1612,8 +1615,19 @@ impl DynamicIslandApp {
                             _ => sc.daily_time_str.clone().unwrap_or_else(|| sc.total_time_str.clone()),
                         };
                         ui.add(egui::Label::new(RichText::new(&value).size(if value.chars().count() > 10 { 18.0 } else { 23.0 }).strong().color(pal.fg)).truncate()).on_hover_text(value);
-                        let total = format!("{} msgs no total", format_xp_number(sc.total_messages));
-                        ui.add(egui::Label::new(RichText::new(&total).size(12.0).color(pal.sec)).truncate()).on_hover_text(total);
+                        let (track, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 6.0), Sense::hover());
+                        ui.painter().rect_filled(track, 3.0, pal.border);
+                        let width = plan.bar_width(track.width());
+                        if width > 0.0 {
+                            ui.painter().rect_filled(Rect::from_min_size(track.min, Vec2::new(width, track.height())), 3.0, color);
+                        }
+                        for line in [
+                            format!("≈ {} enviadas", format_xp_number(plan.estimated_sent(sc))),
+                            format!("Faltam {} msgs", format_xp_number(sc.total_messages)),
+                        ] {
+                            ui.add(egui::Label::new(RichText::new(&line).size(12.0).color(pal.fg)).truncate())
+                                .on_hover_text(plan.message_summary(sc, Lang::Pt));
+                        }
                         });
                     });
             }

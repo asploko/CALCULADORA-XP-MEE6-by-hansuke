@@ -39,6 +39,12 @@ Acompanhe o progresso na aba **Servidor** ou clique em **Cancelar**. Se sua cont
 - **Posição livre** permite arrastar a cápsula ou a barra superior da ilha aberta. A posição fica salva no monitor principal.
 - **Painel completo** abre pela seta no topo. Use a roda do mouse para alternar abas no modo compacto.
 
+### Como ler as barras de previsão
+
+As três barras mostram a mesma porcentagem de XP acumulado desde o nível zero até a meta. O preenchimento é atualizado na sincronização com o MEE6. Ao atingir ou ultrapassar a meta, as barras permanecem em 100% até você escolher outro nível.
+
+Os cenários estimam quantas mensagens equivalem ao XP acumulado e quantas ainda faltam, considerando 25, 20 ou 15 XP por mensagem. O símbolo ≈ indica uma estimativa. Bônus e outras fontes de XP podem alterar a relação entre XP e mensagens.
+
 ### Histórico e previsão pessoal
 
 A primeira leitura de cada dia local estabelece a base. Os ganhos anteriores a ela não podem ser separados dos ganhos do dia anterior. O gráfico usa as diferenças positivas entre sincronizações, inclusive quando você muda de nível. Um traço indica um dia sem leitura.

@@ -344,10 +344,11 @@ fn render_square_infographic(
     draw_text(&mut pm, &fonts.bold, 34.0, ix, 240.0, &disp_name, c.white, -0.5);
     let flow = format!("{} {} → {} {}", lang.level_word(), plan.current_level, lang.level_word(), plan.target_level);
     draw_text(&mut pm, &fonts.semibold, 20.0, ix, 276.0, &flow, c.accent, 0.0);
-    let diff_line = format!("{diff_label}: {diff_val} ({:.1}%)", plan.progress_percent);
+    let diff_line = format!("{diff_label}: {diff_val}");
     draw_text(&mut pm, &fonts.bold, 22.0, ix, 336.0, &diff_line, c.white, -0.2);
     let ratio = format!(
-        "{} / {} XP",
+        "{:.1}%  ·  {} / {} XP",
+        plan.progress_percent,
         lang.format_number(plan.current_total_xp),
         lang.format_number(plan.target_total_xp)
     );
@@ -405,8 +406,15 @@ fn render_square_infographic(
             .unwrap_or(&sc.total_time_str);
         let psz = if primary.len() > 10 { 30.0 } else { 36.0 };
         draw_text(&mut pm, &fonts.bold, psz, sx, 938.0, primary, c.white, -0.8);
-        let meta = format!("{} msgs", lang.format_number(sc.total_messages));
-        draw_text(&mut pm, &fonts.regular, 15.0, sx, 976.0, &meta, c.silver, 0.0);
+        let meta = plan.message_summary(sc, lang);
+        let track_w = col_w - 34.0;
+        fill_rounded_rect(&mut pm, sx, 948.0, track_w, 5.0, 2.5, c.hairline);
+        let progress = plan.bar_width(track_w);
+        if progress > 0.0 {
+            fill_rounded_rect(&mut pm, sx, 948.0, progress, 5.0, 2.5, *col);
+        }
+        let size = 14.0 * (track_w / measure_text(&fonts.regular, 14.0, &meta, 0.0)).min(1.0);
+        draw_text(&mut pm, &fonts.regular, size, sx, 976.0, &meta, c.silver, 0.0);
         if plan.has_deadline {
             let tot = format!("Total: {}", sc.total_time_str);
             draw_text(&mut pm, &fonts.regular, 14.0, sx, 1000.0, &tot, c.muted, 0.0);
