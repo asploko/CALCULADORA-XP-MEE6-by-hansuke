@@ -236,6 +236,28 @@ fn reminder_pause_preserves_time() {
 
 const NUM_TABS: usize = 5;
 
+fn wheel_tab(tab: usize, raw: f32, remaining: f32) -> usize {
+    // A scroll area clears the remaining delta when it scrolls. Ignore inertia alone.
+    if raw < -0.2 && remaining < 0.0 && tab + 1 < NUM_TABS {
+        tab + 1
+    } else if raw > 0.2 && remaining > 0.0 {
+        tab.saturating_sub(1)
+    } else {
+        tab
+    }
+}
+
+#[test]
+fn settings_scrolls_before_switching_tabs() {
+    assert_eq!(wheel_tab(3, -40.0, 0.0), 3);
+    assert_eq!(wheel_tab(3, 40.0, 0.0), 3);
+    assert_eq!(wheel_tab(3, -40.0, -5.0), 4);
+    assert_eq!(wheel_tab(3, 40.0, 5.0), 2);
+    assert_eq!(wheel_tab(3, 0.0, -5.0), 3);
+    assert_eq!(wheel_tab(4, -40.0, -5.0), 4);
+    assert_eq!(wheel_tab(0, 40.0, 5.0), 0);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ScheduleMode {
     Free,
@@ -3098,30 +3120,6 @@ impl eframe::App for DynamicIslandApp {
             return;
         }
 
-        let mut raw_scroll_y = 0.0_f32;
-        ctx.input(|i| {
-            for ev in &i.events {
-                if let egui::Event::MouseWheel { delta, .. } = ev {
-                    raw_scroll_y += delta.y;
-                }
-            }
-        });
-
-        if !self.studio_mode
-            && self.expanded
-            && self.active_tab != 3 // The settings list owns wheel and touchpad input.
-            && raw_scroll_y.abs() > 0.2
-            && self.last_scroll_switch.elapsed() >= StdDuration::from_millis(180)
-        {
-            if raw_scroll_y < 0.0 && self.active_tab + 1 < NUM_TABS {
-                self.active_tab += 1;
-                self.last_scroll_switch = now;
-            } else if raw_scroll_y > 0.0 && self.active_tab > 0 {
-                self.active_tab -= 1;
-                self.last_scroll_switch = now;
-            }
-        }
-
         let pal = self.island_theme.palette();
         let mut visuals = if pal.is_light {
             egui::Visuals::light()
@@ -3210,6 +3208,16 @@ impl eframe::App for DynamicIslandApp {
                     self.ui_expanded_island(ctx, ui, island_rect, pal, &plan, alert_active);
                 }
             });
+
+        // Let the content consume the wheel before navigating between tabs.
+        if self.expanded && self.last_scroll_switch.elapsed() >= StdDuration::from_millis(180) {
+            let next = ctx.input(|i| wheel_tab(self.active_tab, i.raw_scroll_delta.y, i.smooth_scroll_delta.y));
+            if next != self.active_tab {
+                self.active_tab = next;
+                self.last_scroll_switch = now;
+                ctx.request_repaint();
+            }
+        }
 
         if animating || self.reminder.warning() {
             ctx.request_repaint_after(StdDuration::from_millis(8));

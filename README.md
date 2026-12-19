@@ -37,7 +37,7 @@ Acompanhe o progresso na aba **Servidor** ou clique em **Cancelar**. Se sua cont
 - **Servidor** salva os perfis sincronizados. Clique em **+ Novo** para adicionar um servidor e use as setas para alternar entre os perfis. A troca encerra a sessão e cancela o lembrete atual.
 - **Progresso** permite ajustar a meta diária de cada perfil (inicialmente 1.000 XP), ver os ganhos em 7 ou 30 dias e acompanhar a sessão desde a primeira sincronização. O tempo indica quanto tempo o perfil ficou aberto.
 - **Posição livre** permite arrastar a cápsula ou a barra superior da ilha aberta. A posição fica salva no monitor principal.
-- **Painel completo** abre pela seta no topo. Use a roda do mouse para alternar abas no modo compacto.
+- **Painel completo** abre pela seta no topo. Use a roda do mouse para alternar abas na ilha aberta. Em **Ajustes**, a roda percorre a lista primeiro. No início, role para cima para voltar a **Servidor**. No fim, role para baixo para abrir **Progresso**.
 
 ### Como ler as barras de previsão
 
