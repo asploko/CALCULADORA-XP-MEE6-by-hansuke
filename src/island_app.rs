@@ -1524,7 +1524,17 @@ impl DynamicIslandApp {
             1 => self.tab_forecasts(&mut child_ui, pal, plan),
             2 => self.tab_connect_server(&mut child_ui, pal),
             4 => self.tab_progress(&mut child_ui, pal, plan),
-            _ => self.tab_settings(&mut child_ui, pal),
+            _ => {
+                // Keep the header fixed. The full panel already has its own scroll area.
+                egui::ScrollArea::vertical()
+                    .id_salt("island_settings")
+                    .min_scrolled_height(0.0)
+                    .auto_shrink([false, true])
+                    .show(&mut child_ui, |ui| {
+                        self.tab_settings(ui, pal);
+                        ui.add_space(8.0);
+                    });
+            }
         }
     }
 
@@ -2647,7 +2657,7 @@ impl DynamicIslandApp {
     }
 
     fn tab_settings(&mut self, ui: &mut Ui, pal: IslandPalette) {
-        ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
+        ui.spacing_mut().item_spacing = Vec2::new(5.0, 3.0);
         ui.horizontal(|ui| {
             if ui
                 .button(RichText::new("Restaurar padrões").size(11.5))
@@ -3099,6 +3109,7 @@ impl eframe::App for DynamicIslandApp {
 
         if !self.studio_mode
             && self.expanded
+            && self.active_tab != 3 // The settings list owns wheel and touchpad input.
             && raw_scroll_y.abs() > 0.2
             && self.last_scroll_switch.elapsed() >= StdDuration::from_millis(180)
         {
