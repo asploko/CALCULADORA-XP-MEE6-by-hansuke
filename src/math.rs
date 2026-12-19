@@ -219,7 +219,9 @@ pub fn calculate_xp_plan(
     let clamped_xp = current_level_xp.min(current_level_max_xp);
 
     let current_total_xp = xp_total_at_level(current_level) + clamped_xp;
-    let target_level = match target { Target::AtLeast(n) | Target::Exact(n) => n };
+    let target_level = match target {
+        Target::AtLeast(n) | Target::Exact(n) => n,
+    };
     let target_total_xp = xp_total_at_level(target_level);
     let xp_difference = match target {
         Target::AtLeast(_) => target_total_xp.saturating_sub(current_total_xp) as i64,
@@ -252,7 +254,9 @@ pub fn calculate_xp_plan(
         }
         PlanMode::Reached => 1.0,
     };
-    let progress_percent = if mode == PlanMode::Reached { 100.0 } else {
+    let progress_percent = if mode == PlanMode::Reached {
+        100.0
+    } else {
         ((ratio * 1000.0).round() / 10.0).min(99.9)
     };
 
@@ -360,7 +364,9 @@ pub fn calculate_xp_plan(
     let next_milestone = if mode == PlanMode::Progression {
         milestones
             .iter()
-            .filter(|m| m.level > current_level && m.level <= target_level && !m.name.trim().is_empty())
+            .filter(|m| {
+                m.level > current_level && m.level <= target_level && !m.name.trim().is_empty()
+            })
             .min_by_key(|m| m.level)
             .map(|m| {
                 let m_xp = xp_total_at_level(m.level);
@@ -407,7 +413,11 @@ pub fn build_discord_markdown(plan: &XPPlan, lang: Lang) -> String {
         PlanMode::Regression => lang.title_regression(plan.target_level),
         PlanMode::Reached => lang.title_reached(plan.target_level),
     };
-    let sign = if plan.mode == PlanMode::Regression { "-" } else { "+" };
+    let sign = if plan.mode == PlanMode::Regression {
+        "-"
+    } else {
+        "+"
+    };
     let xp_diff = format!("{}{} XP", sign, lang.format_number(plan.abs_xp_difference));
     let mut lines = vec![
         format!("### {} — {}", title, plan.username),
@@ -435,8 +445,12 @@ pub fn build_discord_markdown(plan: &XPPlan, lang: Lang) -> String {
             Some(daily) => format!("{daily} • {} total", sc.total_time_str),
             None => sc.total_time_str.clone(),
         };
-        format!("{icon} **{} ({} XP/msg):** `{time}` ({})", sc.label, sc.xp_per_msg,
-            plan.message_summary(sc,lang))
+        format!(
+            "{icon} **{} ({} XP/msg):** `{time}` ({})",
+            sc.label,
+            sc.xp_per_msg,
+            plan.message_summary(sc, lang)
+        )
     };
 
     lines.push(String::new());
@@ -476,20 +490,53 @@ mod tests {
             .and_hms_opt(23, 50, 0)
             .unwrap();
 
-        let prog = calculate_xp_plan("Alex", 45, 7780, Target::Exact(60), DeadlineMode::None, Some(now), 14, Lang::Pt, &[]);
+        let prog = calculate_xp_plan(
+            "Alex",
+            45,
+            7780,
+            Target::Exact(60),
+            DeadlineMode::None,
+            Some(now),
+            14,
+            Lang::Pt,
+            &[],
+        );
         assert_eq!(prog.mode, PlanMode::Progression);
         assert!(prog.xp_difference > 0);
         assert_eq!(prog.optimistic.label, "Otimista");
 
-        let reg = calculate_xp_plan("Alex", 50, 2000, Target::Exact(40), DeadlineMode::TargetDate(dl), Some(now), 14, Lang::Pt, &[]);
+        let reg = calculate_xp_plan(
+            "Alex",
+            50,
+            2000,
+            Target::Exact(40),
+            DeadlineMode::TargetDate(dl),
+            Some(now),
+            14,
+            Lang::Pt,
+            &[],
+        );
         assert_eq!(reg.mode, PlanMode::Regression);
         assert!(reg.xp_difference < 0);
         assert_eq!(reg.days_remaining, 11);
         assert_eq!(reg.daily_schedule.len(), 11);
         assert_eq!(reg.optimistic.label, "Rápido");
 
-        let ms = vec![Milestone { level: 15, name: "Prata".into() }];
-        let eta = calculate_xp_plan("Alex", 10, 500, Target::Exact(20), DeadlineMode::DailyHours(2.0), Some(now), 14, Lang::En, &ms);
+        let ms = vec![Milestone {
+            level: 15,
+            name: "Prata".into(),
+        }];
+        let eta = calculate_xp_plan(
+            "Alex",
+            10,
+            500,
+            Target::Exact(20),
+            DeadlineMode::DailyHours(2.0),
+            Some(now),
+            14,
+            Lang::En,
+            &ms,
+        );
         assert!(eta.has_deadline);
         assert!(eta.subtitle_text.starts_with("ETA:"));
         assert_eq!(eta.next_milestone.as_ref().unwrap().name, "Prata");
@@ -499,28 +546,43 @@ mod tests {
 
     #[test]
     fn forecast_tracks_xp_across_all_rates_and_keeps_completed_goals() {
-        let plan = |level, xp, goal| calculate_xp_plan("Alex", level, xp, Target::AtLeast(goal),
-            DeadlineMode::None, None, 10, Lang::Pt, &[]);
-        let start = plan(0,0,1);
-        assert_eq!(start.progress_ratio,0.0);
-        let mid = plan(0,50,1);
-        assert_eq!(mid.progress_percent,50.0);
-        for (sc, sent, left) in [(&mid.optimistic,2,2),(&mid.medium,2,3),(&mid.conservative,3,4)] {
-            assert_eq!(mid.estimated_sent(sc),sent);
-            assert_eq!(sc.total_messages,left);
+        let plan = |level, xp, goal| {
+            calculate_xp_plan(
+                "Alex",
+                level,
+                xp,
+                Target::AtLeast(goal),
+                DeadlineMode::None,
+                None,
+                10,
+                Lang::Pt,
+                &[],
+            )
+        };
+        let start = plan(0, 0, 1);
+        assert_eq!(start.progress_ratio, 0.0);
+        let mid = plan(0, 50, 1);
+        assert_eq!(mid.progress_percent, 50.0);
+        for (sc, sent, left) in [
+            (&mid.optimistic, 2, 2),
+            (&mid.medium, 2, 3),
+            (&mid.conservative, 3, 4),
+        ] {
+            assert_eq!(mid.estimated_sent(sc), sent);
+            assert_eq!(sc.total_messages, left);
         }
-        assert!(build_discord_markdown(&mid,Lang::Pt).contains("faltam 3 msgs"));
-        let last = plan(31,xp_for_level(31)-1,32);
+        assert!(build_discord_markdown(&mid, Lang::Pt).contains("faltam 3 msgs"));
+        let last = plan(31, xp_for_level(31) - 1, 32);
         assert!(last.progress_percent < 100.0);
-        assert_eq!(last.bar_width(120.0),119.0);
-        assert_eq!(last.medium.total_messages,1);
-        for done in [plan(1,0,1),plan(1,10,1),plan(2,0,1)] {
+        assert_eq!(last.bar_width(120.0), 119.0);
+        assert_eq!(last.medium.total_messages, 1);
+        for done in [plan(1, 0, 1), plan(1, 10, 1), plan(2, 0, 1)] {
             assert_eq!(done.mode, PlanMode::Reached);
-            assert_eq!(done.progress_ratio,1.0);
-            assert_eq!(done.progress_percent,100.0);
-            assert_eq!(done.bar_width(120.0),120.0);
-            assert_eq!(done.abs_xp_difference,0);
-            assert_eq!(done.medium.total_messages,0);
+            assert_eq!(done.progress_ratio, 1.0);
+            assert_eq!(done.progress_percent, 100.0);
+            assert_eq!(done.bar_width(120.0), 120.0);
+            assert_eq!(done.abs_xp_difference, 0);
+            assert_eq!(done.medium.total_messages, 0);
         }
     }
 

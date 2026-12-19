@@ -76,7 +76,11 @@ pub fn parse_xp_value(raw: &str) -> Option<u64> {
         s
     };
 
-    if num_str.is_empty() || !num_str.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',') {
+    if num_str.is_empty()
+        || !num_str
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
+    {
         return None;
     }
 
@@ -188,7 +192,11 @@ fn group_boxes_by_row(boxes: &[OcrBox], image_height: u32) -> Vec<String> {
         return Vec::new();
     }
     let mut sorted: Vec<&OcrBox> = boxes.iter().collect();
-    sorted.sort_by(|a, b| a.cy().total_cmp(&b.cy()).then_with(|| a.x1.total_cmp(&b.x1)));
+    sorted.sort_by(|a, b| {
+        a.cy()
+            .total_cmp(&b.cy())
+            .then_with(|| a.x1.total_cmp(&b.x1))
+    });
 
     let row_tol = (image_height as f32 * 0.07).max(12.0);
     let mut rows: Vec<Vec<&OcrBox>> = Vec::new();
@@ -361,7 +369,8 @@ pub fn make_circular_avatar(src: &RgbaImage, output_size: u32) -> RgbaImage {
     let top = (h - side) / 2;
 
     let cropped = image::imageops::crop_imm(src, left, top, side, side).to_image();
-    let mut resized = image::imageops::resize(&cropped, output_size, output_size, FilterType::Lanczos3);
+    let mut resized =
+        image::imageops::resize(&cropped, output_size, output_size, FilterType::Lanczos3);
 
     let center = (output_size as f32 - 1.0) * 0.5;
     let radius = output_size as f32 * 0.5 - 0.5;
@@ -488,10 +497,14 @@ pub fn analyze_rank_image(image: &RgbaImage) -> RankOcrResult {
             result.current_xp = current_xp;
             result.max_xp = max_xp;
             if level.is_none() {
-                result.warnings.push("Nível atual não detectado — preencha manualmente.".into());
+                result
+                    .warnings
+                    .push("Nível atual não detectado — preencha manualmente.".into());
             }
             if current_xp.is_none() {
-                result.warnings.push("XP atual não detectado — preencha manualmente.".into());
+                result
+                    .warnings
+                    .push("XP atual não detectado — preencha manualmente.".into());
             }
         }
         Err(err) => {
@@ -567,13 +580,9 @@ fn run_platform_ocr(image: &RgbaImage) -> Result<Vec<OcrBox>, String> {
         .DetachBuffer()
         .map_err(|e| format!("Erro DetachBuffer: {e}"))?;
 
-    let bitmap = SoftwareBitmap::CreateCopyFromBuffer(
-        &buffer,
-        BitmapPixelFormat::Rgba8,
-        w as i32,
-        h as i32,
-    )
-    .map_err(|e| format!("Erro SoftwareBitmap: {e}"))?;
+    let bitmap =
+        SoftwareBitmap::CreateCopyFromBuffer(&buffer, BitmapPixelFormat::Rgba8, w as i32, h as i32)
+            .map_err(|e| format!("Erro SoftwareBitmap: {e}"))?;
 
     let engine = OcrEngine::TryCreateFromUserProfileLanguages()
         .map_err(|e| format!("Windows OCR indisponível neste sistema: {e}"))?;
@@ -584,7 +593,9 @@ fn run_platform_ocr(image: &RgbaImage) -> Result<Vec<OcrBox>, String> {
         .get()
         .map_err(|e| format!("Erro ao aguardar OCR: {e}"))?;
 
-    let lines = ocr_res.Lines().map_err(|e| format!("Erro ao ler linhas OCR: {e}"))?;
+    let lines = ocr_res
+        .Lines()
+        .map_err(|e| format!("Erro ao ler linhas OCR: {e}"))?;
     let mut boxes = Vec::new();
     for line in lines {
         if let Ok(words) = line.Words() {
@@ -626,15 +637,69 @@ mod tests {
     #[test]
     fn test_parse_rank_boxes() {
         let boxes = vec![
-            OcrBox { text: "RANK".into(), x1: 520.0, y1: 30.0, x2: 590.0, y2: 60.0 },
-            OcrBox { text: "#12".into(), x1: 600.0, y1: 30.0, x2: 650.0, y2: 60.0 },
-            OcrBox { text: "LEVEL".into(), x1: 700.0, y1: 30.0, x2: 790.0, y2: 60.0 },
-            OcrBox { text: "45".into(), x1: 800.0, y1: 30.0, x2: 860.0, y2: 60.0 },
-            OcrBox { text: "marcos_dev".into(), x1: 280.0, y1: 145.0, x2: 510.0, y2: 185.0 },
-            OcrBox { text: "7.78K".into(), x1: 650.0, y1: 150.0, x2: 730.0, y2: 180.0 },
-            OcrBox { text: "/".into(), x1: 735.0, y1: 150.0, x2: 750.0, y2: 180.0 },
-            OcrBox { text: "23.8K".into(), x1: 755.0, y1: 150.0, x2: 840.0, y2: 180.0 },
-            OcrBox { text: "XP".into(), x1: 845.0, y1: 150.0, x2: 890.0, y2: 180.0 },
+            OcrBox {
+                text: "RANK".into(),
+                x1: 520.0,
+                y1: 30.0,
+                x2: 590.0,
+                y2: 60.0,
+            },
+            OcrBox {
+                text: "#12".into(),
+                x1: 600.0,
+                y1: 30.0,
+                x2: 650.0,
+                y2: 60.0,
+            },
+            OcrBox {
+                text: "LEVEL".into(),
+                x1: 700.0,
+                y1: 30.0,
+                x2: 790.0,
+                y2: 60.0,
+            },
+            OcrBox {
+                text: "45".into(),
+                x1: 800.0,
+                y1: 30.0,
+                x2: 860.0,
+                y2: 60.0,
+            },
+            OcrBox {
+                text: "marcos_dev".into(),
+                x1: 280.0,
+                y1: 145.0,
+                x2: 510.0,
+                y2: 185.0,
+            },
+            OcrBox {
+                text: "7.78K".into(),
+                x1: 650.0,
+                y1: 150.0,
+                x2: 730.0,
+                y2: 180.0,
+            },
+            OcrBox {
+                text: "/".into(),
+                x1: 735.0,
+                y1: 150.0,
+                x2: 750.0,
+                y2: 180.0,
+            },
+            OcrBox {
+                text: "23.8K".into(),
+                x1: 755.0,
+                y1: 150.0,
+                x2: 840.0,
+                y2: 180.0,
+            },
+            OcrBox {
+                text: "XP".into(),
+                x1: 845.0,
+                y1: 150.0,
+                x2: 890.0,
+                y2: 180.0,
+            },
         ];
         let (user, lvl, cur, mx) = parse_rank_boxes(&boxes, 934, 282);
         assert_eq!(user.as_deref(), Some("marcos_dev"));
@@ -654,7 +719,9 @@ mod tests {
     #[test]
     fn test_parse_xp_utf8_never_panics() {
         // Regression test: multi-byte UTF-8 strings from OCR must never panic
-        for s in ["NÍVEL", "João", "é", "a•", "•", "🔥", "—", "café", "7.78KXP"] {
+        for s in [
+            "NÍVEL", "João", "é", "a•", "•", "🔥", "—", "café", "7.78KXP",
+        ] {
             let _ = parse_xp_value(s);
         }
         assert_eq!(parse_xp_value("7.78KXP"), Some(7780));
@@ -666,14 +733,62 @@ mod tests {
     fn test_parse_windows_ocr_mee6_quirks() {
         // Real Windows OCR boxes from a dark MEE6 /rank screenshot
         let boxes = vec![
-            OcrBox { text: "RANK".into(), x1: 467.0, y1: 81.5, x2: 526.5, y2: 100.5 },
-            OcrBox { text: "#2326".into(), x1: 536.0, y1: 55.0, x2: 724.0, y2: 100.0 },
-            OcrBox { text: "LE".into(), x1: 746.0, y1: 82.0, x2: 766.0, y2: 100.0 },
-            OcrBox { text: "EL29".into(), x1: 785.0, y1: 55.0, x2: 880.5, y2: 100.0 },
-            OcrBox { text: "cazcudo".into(), x1: 279.0, y1: 137.0, x2: 431.5, y2: 166.5 },
-            OcrBox { text: "5.591<".into(), x1: 699.5, y1: 146.5, x2: 763.0, y2: 166.5 },
-            OcrBox { text: "/".into(), x1: 771.0, y1: 142.0, x2: 780.0, y2: 170.0 },
-            OcrBox { text: "5.751<".into(), x1: 788.5, y1: 147.0, x2: 849.0, y2: 166.0 },
+            OcrBox {
+                text: "RANK".into(),
+                x1: 467.0,
+                y1: 81.5,
+                x2: 526.5,
+                y2: 100.5,
+            },
+            OcrBox {
+                text: "#2326".into(),
+                x1: 536.0,
+                y1: 55.0,
+                x2: 724.0,
+                y2: 100.0,
+            },
+            OcrBox {
+                text: "LE".into(),
+                x1: 746.0,
+                y1: 82.0,
+                x2: 766.0,
+                y2: 100.0,
+            },
+            OcrBox {
+                text: "EL29".into(),
+                x1: 785.0,
+                y1: 55.0,
+                x2: 880.5,
+                y2: 100.0,
+            },
+            OcrBox {
+                text: "cazcudo".into(),
+                x1: 279.0,
+                y1: 137.0,
+                x2: 431.5,
+                y2: 166.5,
+            },
+            OcrBox {
+                text: "5.591<".into(),
+                x1: 699.5,
+                y1: 146.5,
+                x2: 763.0,
+                y2: 166.5,
+            },
+            OcrBox {
+                text: "/".into(),
+                x1: 771.0,
+                y1: 142.0,
+                x2: 780.0,
+                y2: 170.0,
+            },
+            OcrBox {
+                text: "5.751<".into(),
+                x1: 788.5,
+                y1: 147.0,
+                x2: 849.0,
+                y2: 166.0,
+            },
         ];
         let (user, lvl, cur, mx) = parse_rank_boxes(&boxes, 934, 282);
         assert_eq!(user.as_deref(), Some("cazcudo"));

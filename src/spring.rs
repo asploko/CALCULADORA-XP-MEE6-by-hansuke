@@ -48,9 +48,9 @@ impl AnimStyle {
     pub fn multipliers(self) -> (f32, f32) {
         match self {
             AnimStyle::Default => (1.0, 1.0),
-            AnimStyle::Smooth => (1.0, 1.35),  // Critically damped, zero bounce
-            AnimStyle::Bouncy => (1.1, 0.70),  // Underdamped, elastic Apple bounce
-            AnimStyle::Snappy => (1.5, 1.25),  // High stiffness, quick settle
+            AnimStyle::Smooth => (1.0, 1.35), // Critically damped, zero bounce
+            AnimStyle::Bouncy => (1.1, 0.70), // Underdamped, elastic Apple bounce
+            AnimStyle::Snappy => (1.5, 1.25), // High stiffness, quick settle
         }
     }
 }
@@ -192,7 +192,10 @@ mod tests {
             bouncy.step(1.0 / 60.0, 440.0, 230.0, 0.0, true, AnimStyle::Bouncy, 1.0);
             max_w = max_w.max(bouncy.width.value);
         }
-        assert!(max_w > 440.5, "Bouncy deve ter overshoot elástico, got {max_w}");
+        assert!(
+            max_w > 440.5,
+            "Bouncy deve ter overshoot elástico, got {max_w}"
+        );
         assert!((bouncy.width.value - 440.0).abs() < 0.5);
         assert!((bouncy.height.value - 230.0).abs() < 0.5);
 
@@ -202,7 +205,10 @@ mod tests {
             smooth.step(1.0 / 60.0, 440.0, 230.0, 0.0, true, AnimStyle::Smooth, 1.0);
             max_smooth = max_smooth.max(smooth.width.value);
         }
-        assert!(max_smooth <= 441.5, "Smooth deve ser quase criticamente amortecido, got {max_smooth}");
+        assert!(
+            max_smooth <= 441.5,
+            "Smooth deve ser quase criticamente amortecido, got {max_smooth}"
+        );
         assert!((smooth.width.value - 440.0).abs() < 0.5);
     }
 }

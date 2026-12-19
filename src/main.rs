@@ -16,7 +16,10 @@ mod startup;
 mod theme;
 mod update_check;
 
-use eframe::egui::{self, IconData};
+use eframe::{
+    egui::{self, IconData},
+    HardwareAcceleration,
+};
 use island_app::{DynamicIslandApp, CANVAS_H, CANVAS_W};
 
 fn load_app_icon() -> Option<IconData> {
@@ -35,7 +38,7 @@ fn main() -> eframe::Result<()> {
         .with_title("MEE6 Dynamic Insland by hansuke")
         .with_inner_size([CANVAS_W, CANVAS_H])
         .with_decorations(false)
-        .with_transparent(true)
+        .with_transparent(false)
         .with_always_on_top()
         .with_taskbar(false)
         .with_resizable(false)

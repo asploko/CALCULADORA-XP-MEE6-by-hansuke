@@ -326,9 +326,23 @@ impl Lang {
 
     pub fn days_remaining_label(self, n: u32) -> String {
         match self {
-            Lang::Pt => format!("{n} {}", if n == 1 { "dia restante" } else { "dias restantes" }),
+            Lang::Pt => format!(
+                "{n} {}",
+                if n == 1 {
+                    "dia restante"
+                } else {
+                    "dias restantes"
+                }
+            ),
             Lang::En => format!("{n} {}", if n == 1 { "day left" } else { "days left" }),
-            Lang::Es => format!("{n} {}", if n == 1 { "día restante" } else { "días restantes" }),
+            Lang::Es => format!(
+                "{n} {}",
+                if n == 1 {
+                    "día restante"
+                } else {
+                    "días restantes"
+                }
+            ),
         }
     }
 
@@ -360,8 +374,12 @@ impl Lang {
     pub fn ui_ready_status(self) -> &'static str {
         match self {
             Lang::Pt => "Pronto • Cole uma print com Ctrl+V, arraste uma imagem ou edite os dados.",
-            Lang::En => "Ready • Paste a screenshot with Ctrl+V, drag an image, or edit the fields.",
-            Lang::Es => "Listo • Pega una captura con Ctrl+V, arrastra una imagen o edita los datos.",
+            Lang::En => {
+                "Ready • Paste a screenshot with Ctrl+V, drag an image, or edit the fields."
+            }
+            Lang::Es => {
+                "Listo • Pega una captura con Ctrl+V, arrastra una imagen o edita los datos."
+            }
         }
     }
 
@@ -680,7 +698,9 @@ impl Lang {
     pub fn keynote_range_line(self, fast: &str, slow: &str) -> String {
         match self {
             Lang::Pt => format!("Faixa estimada entre {fast} (otimista) e {slow} (conservador)."),
-            Lang::En => format!("Estimated range from {fast} (optimistic) to {slow} (conservative)."),
+            Lang::En => {
+                format!("Estimated range from {fast} (optimistic) to {slow} (conservative).")
+            }
             Lang::Es => format!("Rango estimado entre {fast} (optimista) y {slow} (conservador)."),
         }
     }
@@ -818,7 +838,9 @@ impl Lang {
         match self {
             Lang::Pt => {
                 let w = if days_needed == 1 { "dia" } else { "dias" };
-                format!("Previsão: {day:02}/{month:02}/{year} • {days_needed} {w} ({hours_str}/dia)")
+                format!(
+                    "Previsão: {day:02}/{month:02}/{year} • {days_needed} {w} ({hours_str}/dia)"
+                )
             }
             Lang::En => {
                 let w = if days_needed == 1 { "day" } else { "days" };
@@ -826,7 +848,9 @@ impl Lang {
             }
             Lang::Es => {
                 let w = if days_needed == 1 { "día" } else { "días" };
-                format!("Estimado: {day:02}/{month:02}/{year} • {days_needed} {w} ({hours_str}/día)")
+                format!(
+                    "Estimado: {day:02}/{month:02}/{year} • {days_needed} {w} ({hours_str}/día)"
+                )
             }
         }
     }

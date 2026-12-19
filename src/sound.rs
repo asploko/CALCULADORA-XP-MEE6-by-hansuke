@@ -63,8 +63,8 @@ fn synth_apple_chime() -> Vec<i16> {
     let mut mix = vec![0.0f32; len];
 
     let notes = [
-        (0.00_f32, 698.46_f32, 0.55_f32, 0.42_f32), // F5
-        (0.11_f32, 880.00_f32, 0.55_f32, 0.44_f32), // A5
+        (0.00_f32, 698.46_f32, 0.55_f32, 0.42_f32),  // F5
+        (0.11_f32, 880.00_f32, 0.55_f32, 0.44_f32),  // A5
         (0.22_f32, 1046.50_f32, 0.72_f32, 0.48_f32), // C6
     ];
 
@@ -204,11 +204,11 @@ fn encode_wav_pcm16(samples: &[i16], sample_rate: u32) -> Vec<u8> {
     buf.extend_from_slice(b"WAVE");
     buf.extend_from_slice(b"fmt ");
     buf.extend_from_slice(&16u32.to_le_bytes()); // PCM chunk size
-    buf.extend_from_slice(&1u16.to_le_bytes());  // AudioFormat = PCM
-    buf.extend_from_slice(&1u16.to_le_bytes());  // Channels = 1 (mono)
+    buf.extend_from_slice(&1u16.to_le_bytes()); // AudioFormat = PCM
+    buf.extend_from_slice(&1u16.to_le_bytes()); // Channels = 1 (mono)
     buf.extend_from_slice(&sample_rate.to_le_bytes());
     buf.extend_from_slice(&(sample_rate * 2).to_le_bytes()); // ByteRate
-    buf.extend_from_slice(&2u16.to_le_bytes());  // BlockAlign
+    buf.extend_from_slice(&2u16.to_le_bytes()); // BlockAlign
     buf.extend_from_slice(&16u16.to_le_bytes()); // BitsPerSample
     buf.extend_from_slice(b"data");
     buf.extend_from_slice(&data_bytes.to_le_bytes());

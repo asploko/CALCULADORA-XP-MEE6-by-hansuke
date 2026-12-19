@@ -163,7 +163,16 @@ pub fn render_infographic(
     };
 
     if format == ExportFormat::Square1x1 {
-        return render_square_infographic(plan, avatar, fonts, lang, bg_color, &colors, is_regression, is_reached);
+        return render_square_infographic(
+            plan,
+            avatar,
+            fonts,
+            lang,
+            bg_color,
+            &colors,
+            is_regression,
+            is_reached,
+        );
     }
 
     let mut pm = Pixmap::new(CANVAS_W, CANVAS_H).expect("1920x1080 pixmap allocation");
@@ -196,8 +205,26 @@ pub fn render_infographic(
         )
     };
 
-    draw_text(&mut pm, &fonts.bold, 15.0, 68.0, 68.0, eyebrow, colors.accent, 1.4);
-    draw_text(&mut pm, &fonts.bold, 54.0, 66.0, 128.0, &title, colors.white, -0.8);
+    draw_text(
+        &mut pm,
+        &fonts.bold,
+        15.0,
+        68.0,
+        68.0,
+        eyebrow,
+        colors.accent,
+        1.4,
+    );
+    draw_text(
+        &mut pm,
+        &fonts.bold,
+        54.0,
+        66.0,
+        128.0,
+        &title,
+        colors.white,
+        -0.8,
+    );
     let sub_w = draw_text(
         &mut pm,
         &fonts.regular,
@@ -211,16 +238,30 @@ pub fn render_infographic(
 
     // Optional Next Milestone Pill in Header
     if let Some(ms) = &plan.next_milestone {
-        let ms_txt = lang.ui_next_milestone_label(
-            &ms.name,
-            ms.level,
-            &lang.format_number(ms.xp_remaining),
-        );
+        let ms_txt =
+            lang.ui_next_milestone_label(&ms.name, ms.level, &lang.format_number(ms.xp_remaining));
         let mx = 68.0 + sub_w + 18.0;
         if mx + 360.0 < 1520.0 {
             let mw = measure_text(&fonts.semibold, 13.5, &ms_txt, 0.0) + 28.0;
-            fill_rounded_rect(&mut pm, mx, 139.0, mw, 30.0, 15.0, colors.accent.with_alpha(colors.pill_alpha));
-            draw_text(&mut pm, &fonts.semibold, 13.5, mx + 14.0, 159.0, &ms_txt, colors.accent, 0.0);
+            fill_rounded_rect(
+                &mut pm,
+                mx,
+                139.0,
+                mw,
+                30.0,
+                15.0,
+                colors.accent.with_alpha(colors.pill_alpha),
+            );
+            draw_text(
+                &mut pm,
+                &fonts.semibold,
+                13.5,
+                mx + 14.0,
+                159.0,
+                &ms_txt,
+                colors.accent,
+                0.0,
+            );
         }
     }
 
@@ -232,8 +273,25 @@ pub fn render_infographic(
     let badge_h = 40.0;
     let badge_x = 1856.0 - badge_w;
     let badge_y = 124.0;
-    fill_rounded_rect(&mut pm, badge_x, badge_y, badge_w, badge_h, 20.0, colors.card_bg);
-    stroke_rounded_rect(&mut pm, badge_x, badge_y, badge_w, badge_h, 20.0, colors.hairline, 1.0);
+    fill_rounded_rect(
+        &mut pm,
+        badge_x,
+        badge_y,
+        badge_w,
+        badge_h,
+        20.0,
+        colors.card_bg,
+    );
+    stroke_rounded_rect(
+        &mut pm,
+        badge_x,
+        badge_y,
+        badge_w,
+        badge_h,
+        20.0,
+        colors.hairline,
+        1.0,
+    );
     draw_embedded_logo(&mut pm, badge_x + 12.0, badge_y + 8.0, logo_sz);
     draw_text(
         &mut pm,
@@ -248,13 +306,19 @@ pub fn render_infographic(
 
     match layout {
         ChartLayout::UltraRings => {
-            render_ultra_rings_body(&mut pm, plan, avatar, fonts, lang, &colors, diff_label, &diff_val, verb_msgs);
+            render_ultra_rings_body(
+                &mut pm, plan, avatar, fonts, lang, &colors, diff_label, &diff_val, verb_msgs,
+            );
         }
         ChartLayout::KeynotePoster => {
-            render_keynote_body(&mut pm, plan, avatar, fonts, lang, &colors, diff_label, &diff_val, verb_msgs);
+            render_keynote_body(
+                &mut pm, plan, avatar, fonts, lang, &colors, diff_label, &diff_val, verb_msgs,
+            );
         }
         ChartLayout::BentoGrid => {
-            render_bento_body(&mut pm, plan, avatar, fonts, lang, &colors, diff_label, &diff_val, verb_msgs);
+            render_bento_body(
+                &mut pm, plan, avatar, fonts, lang, &colors, diff_label, &diff_val, verb_msgs,
+            );
         }
     }
 
@@ -305,9 +369,36 @@ fn render_square_infographic(
     };
 
     // Header
-    draw_text(&mut pm, &fonts.bold, 14.0, 52.0, 62.0, eyebrow, c.accent, 1.3);
-    draw_text(&mut pm, &fonts.bold, 48.0, 50.0, 114.0, &title, c.white, -0.8);
-    draw_text(&mut pm, &fonts.regular, 18.0, 52.0, 148.0, &plan.subtitle_text, c.silver, 0.0);
+    draw_text(
+        &mut pm,
+        &fonts.bold,
+        14.0,
+        52.0,
+        62.0,
+        eyebrow,
+        c.accent,
+        1.3,
+    );
+    draw_text(
+        &mut pm,
+        &fonts.bold,
+        48.0,
+        50.0,
+        114.0,
+        &title,
+        c.white,
+        -0.8,
+    );
+    draw_text(
+        &mut pm,
+        &fonts.regular,
+        18.0,
+        52.0,
+        148.0,
+        &plan.subtitle_text,
+        c.silver,
+        0.0,
+    );
 
     // Top-right mini logo badge
     draw_embedded_logo(&mut pm, 992.0, 54.0, 36);
@@ -324,8 +415,26 @@ fn render_square_infographic(
     } else {
         1.0
     };
-    draw_progress_ring(&mut pm, r_cx, r_cy, 116.0, 20.0, plan.progress_ratio as f32, c.accent.with_alpha(44), c.accent);
-    draw_progress_ring(&mut pm, r_cx, r_cy, 86.0, 20.0, lvl_ratio, c.secondary_accent.with_alpha(44), c.secondary_accent);
+    draw_progress_ring(
+        &mut pm,
+        r_cx,
+        r_cy,
+        116.0,
+        20.0,
+        plan.progress_ratio as f32,
+        c.accent.with_alpha(44),
+        c.accent,
+    );
+    draw_progress_ring(
+        &mut pm,
+        r_cx,
+        r_cy,
+        86.0,
+        20.0,
+        lvl_ratio,
+        c.secondary_accent.with_alpha(44),
+        c.secondary_accent,
+    );
     draw_avatar(
         &mut pm,
         avatar,
@@ -341,46 +450,160 @@ fn render_square_infographic(
 
     let ix = pad + 314.0;
     let disp_name = truncate_text(&fonts.bold, 34.0, &plan.username, cw - 344.0);
-    draw_text(&mut pm, &fonts.bold, 34.0, ix, 240.0, &disp_name, c.white, -0.5);
-    let flow = format!("{} {} → {} {}", lang.level_word(), plan.current_level, lang.level_word(), plan.target_level);
-    draw_text(&mut pm, &fonts.semibold, 20.0, ix, 276.0, &flow, c.accent, 0.0);
+    draw_text(
+        &mut pm,
+        &fonts.bold,
+        34.0,
+        ix,
+        240.0,
+        &disp_name,
+        c.white,
+        -0.5,
+    );
+    let flow = format!(
+        "{} {} → {} {}",
+        lang.level_word(),
+        plan.current_level,
+        lang.level_word(),
+        plan.target_level
+    );
+    draw_text(
+        &mut pm,
+        &fonts.semibold,
+        20.0,
+        ix,
+        276.0,
+        &flow,
+        c.accent,
+        0.0,
+    );
     let diff_line = format!("{diff_label}: {diff_val}");
-    draw_text(&mut pm, &fonts.bold, 22.0, ix, 336.0, &diff_line, c.white, -0.2);
+    draw_text(
+        &mut pm,
+        &fonts.bold,
+        22.0,
+        ix,
+        336.0,
+        &diff_line,
+        c.white,
+        -0.2,
+    );
     let ratio = format!(
         "{:.1}%  ·  {} / {} XP",
         plan.progress_percent,
         lang.format_number(plan.current_total_xp),
         lang.format_number(plan.target_total_xp)
     );
-    draw_text(&mut pm, &fonts.regular, 17.0, ix, 370.0, &ratio, c.silver, 0.0);
+    draw_text(
+        &mut pm,
+        &fonts.regular,
+        17.0,
+        ix,
+        370.0,
+        &ratio,
+        c.silver,
+        0.0,
+    );
 
     if let Some(ms) = &plan.next_milestone {
-        let ms_txt = lang.ui_next_milestone_label(&ms.name, ms.level, &lang.format_number(ms.xp_remaining));
+        let ms_txt =
+            lang.ui_next_milestone_label(&ms.name, ms.level, &lang.format_number(ms.xp_remaining));
         let ms_trim = truncate_text(&fonts.semibold, 14.0, &ms_txt, cw - 360.0);
         let mw = measure_text(&fonts.semibold, 14.0, &ms_trim, 0.0) + 24.0;
-        fill_rounded_rect(&mut pm, ix, 404.0, mw, 32.0, 16.0, c.accent.with_alpha(c.pill_alpha));
-        draw_text(&mut pm, &fonts.semibold, 14.0, ix + 12.0, 425.0, &ms_trim, c.accent, 0.0);
+        fill_rounded_rect(
+            &mut pm,
+            ix,
+            404.0,
+            mw,
+            32.0,
+            16.0,
+            c.accent.with_alpha(c.pill_alpha),
+        );
+        draw_text(
+            &mut pm,
+            &fonts.semibold,
+            14.0,
+            ix + 12.0,
+            425.0,
+            &ms_trim,
+            c.accent,
+            0.0,
+        );
     } else {
         let lvl_sub = lang.xp_in_level(
             &lang.format_number(plan.current_level_xp),
             &lang.format_number(plan.current_level_max_xp),
             plan.current_level,
         );
-        draw_text(&mut pm, &fonts.regular, 15.0, ix, 424.0, &lvl_sub, c.muted, 0.0);
+        draw_text(
+            &mut pm,
+            &fonts.regular,
+            15.0,
+            ix,
+            424.0,
+            &lvl_sub,
+            c.muted,
+            0.0,
+        );
     }
 
     // Card 2: Giant Keynote Hero
     draw_bento_card(&mut pm, pad, 512.0, cw, 260.0, c.card_bg, c.hairline);
     let (hero_eyebrow, hero_value, hero_sub) = hero_metrics(plan, lang, verb_msgs);
-    draw_text(&mut pm, &fonts.bold, 13.5, pad + 34.0, 554.0, hero_eyebrow, c.silver, 1.2);
+    draw_text(
+        &mut pm,
+        &fonts.bold,
+        13.5,
+        pad + 34.0,
+        554.0,
+        hero_eyebrow,
+        c.silver,
+        1.2,
+    );
     let h_sz = if hero_value.len() > 10 { 86.0 } else { 104.0 };
-    draw_text(&mut pm, &fonts.bold, h_sz, pad + 32.0, 668.0, &hero_value, c.white, -2.4);
-    draw_text(&mut pm, &fonts.semibold, 22.0, pad + 34.0, 714.0, &hero_sub, c.accent, 0.0);
-    draw_text(&mut pm, &fonts.regular, 15.0, pad + 34.0, 750.0, lang.hero_footnote(), c.silver, 0.0);
+    draw_text(
+        &mut pm,
+        &fonts.bold,
+        h_sz,
+        pad + 32.0,
+        668.0,
+        &hero_value,
+        c.white,
+        -2.4,
+    );
+    draw_text(
+        &mut pm,
+        &fonts.semibold,
+        22.0,
+        pad + 34.0,
+        714.0,
+        &hero_sub,
+        c.accent,
+        0.0,
+    );
+    draw_text(
+        &mut pm,
+        &fonts.regular,
+        15.0,
+        pad + 34.0,
+        750.0,
+        lang.hero_footnote(),
+        c.silver,
+        0.0,
+    );
 
     // Card 3: 3-Column Scenarios Footer
     draw_bento_card(&mut pm, pad, 796.0, cw, 232.0, c.card_bg, c.hairline);
-    draw_text(&mut pm, &fonts.bold, 12.5, pad + 30.0, 832.0, lang.scenarios_header(), c.silver, 1.0);
+    draw_text(
+        &mut pm,
+        &fonts.bold,
+        12.5,
+        pad + 30.0,
+        832.0,
+        lang.scenarios_header(),
+        c.silver,
+        1.0,
+    );
 
     let col_w = (cw - 60.0) / 3.0;
     let items = [
@@ -391,19 +614,41 @@ fn render_square_infographic(
     for (i, (sc, col)) in items.iter().enumerate() {
         let sx = pad + 30.0 + i as f32 * col_w;
         if i > 0 {
-            draw_line(&mut pm, sx - 14.0, 856.0, sx - 14.0, 1004.0, c.hairline, 1.0);
+            draw_line(
+                &mut pm,
+                sx - 14.0,
+                856.0,
+                sx - 14.0,
+                1004.0,
+                c.hairline,
+                1.0,
+            );
         }
         let sign = if is_regression { "-" } else { "" };
         let pl = format!("{} • {}{}", sc.label, sign, sc.xp_per_msg);
         let pw = measure_text(&fonts.semibold, 13.5, &pl, 0.0) + 32.0;
-        fill_rounded_rect(&mut pm, sx, 856.0, pw, 28.0, 14.0, col.with_alpha(c.pill_alpha));
+        fill_rounded_rect(
+            &mut pm,
+            sx,
+            856.0,
+            pw,
+            28.0,
+            14.0,
+            col.with_alpha(c.pill_alpha),
+        );
         fill_circle(&mut pm, sx + 13.0, 870.0, 3.5, *col);
-        draw_text(&mut pm, &fonts.semibold, 13.5, sx + 22.0, 875.0, &pl, *col, 0.0);
+        draw_text(
+            &mut pm,
+            &fonts.semibold,
+            13.5,
+            sx + 22.0,
+            875.0,
+            &pl,
+            *col,
+            0.0,
+        );
 
-        let primary = sc
-            .daily_time_str
-            .as_deref()
-            .unwrap_or(&sc.total_time_str);
+        let primary = sc.daily_time_str.as_deref().unwrap_or(&sc.total_time_str);
         let psz = if primary.len() > 10 { 30.0 } else { 36.0 };
         draw_text(&mut pm, &fonts.bold, psz, sx, 938.0, primary, c.white, -0.8);
         let meta = plan.message_summary(sc, lang);
@@ -414,10 +659,28 @@ fn render_square_infographic(
             fill_rounded_rect(&mut pm, sx, 948.0, progress, 5.0, 2.5, *col);
         }
         let size = 14.0 * (track_w / measure_text(&fonts.regular, 14.0, &meta, 0.0)).min(1.0);
-        draw_text(&mut pm, &fonts.regular, size, sx, 976.0, &meta, c.silver, 0.0);
+        draw_text(
+            &mut pm,
+            &fonts.regular,
+            size,
+            sx,
+            976.0,
+            &meta,
+            c.silver,
+            0.0,
+        );
         if plan.has_deadline {
             let tot = format!("Total: {}", sc.total_time_str);
-            draw_text(&mut pm, &fonts.regular, 14.0, sx, 1000.0, &tot, c.muted, 0.0);
+            draw_text(
+                &mut pm,
+                &fonts.regular,
+                14.0,
+                sx,
+                1000.0,
+                &tot,
+                c.muted,
+                0.0,
+            );
         }
     }
 
@@ -443,7 +706,16 @@ fn render_ultra_rings_body(
     let lw = 796.0;
     let lh = 598.0;
     draw_bento_card(pm, lx, ly, lw, lh, c.card_bg, c.hairline);
-    draw_text(pm, &fonts.bold, 13.0, lx + 36.0, ly + 40.0, lang.rings_header(), c.silver, 1.2);
+    draw_text(
+        pm,
+        &fonts.bold,
+        13.0,
+        lx + 36.0,
+        ly + 40.0,
+        lang.rings_header(),
+        c.silver,
+        1.2,
+    );
 
     let r_cx = lx + 244.0;
     let r_cy = ly + 318.0;
@@ -494,7 +766,16 @@ fn render_ultra_rings_body(
     let gx = lx + 474.0;
     let max_name_w = (lx + lw - 28.0) - gx;
     let disp_name = truncate_text(&fonts.bold, 34.0, &plan.username, max_name_w);
-    draw_text(pm, &fonts.bold, 34.0, gx, ly + 178.0, &disp_name, c.white, -0.5);
+    draw_text(
+        pm,
+        &fonts.bold,
+        34.0,
+        gx,
+        ly + 178.0,
+        &disp_name,
+        c.white,
+        -0.5,
+    );
 
     let flow_txt = format!(
         "{} {} → {} {}",
@@ -503,27 +784,81 @@ fn render_ultra_rings_body(
         lang.level_word(),
         plan.target_level
     );
-    draw_text(pm, &fonts.semibold, 19.0, gx, ly + 216.0, &flow_txt, c.silver, 0.0);
+    draw_text(
+        pm,
+        &fonts.semibold,
+        19.0,
+        gx,
+        ly + 216.0,
+        &flow_txt,
+        c.silver,
+        0.0,
+    );
 
     // Outer Ring Legend
     fill_circle(pm, gx + 7.0, ly + 286.0, 6.5, c.accent);
-    draw_text(pm, &fonts.semibold, 16.0, gx + 22.0, ly + 292.0, lang.rings_goal_label(), c.silver, 0.0);
+    draw_text(
+        pm,
+        &fonts.semibold,
+        16.0,
+        gx + 22.0,
+        ly + 292.0,
+        lang.rings_goal_label(),
+        c.silver,
+        0.0,
+    );
     let goal_pct = format!("{:.1}%", plan.progress_percent);
-    draw_text(pm, &fonts.bold, 40.0, gx + 22.0, ly + 338.0, &goal_pct, c.accent, -0.8);
+    draw_text(
+        pm,
+        &fonts.bold,
+        40.0,
+        gx + 22.0,
+        ly + 338.0,
+        &goal_pct,
+        c.accent,
+        -0.8,
+    );
 
     // Inner Ring Legend
     fill_circle(pm, gx + 7.0, ly + 394.0, 6.5, c.secondary_accent);
     let cur_lbl = lang.rings_current_lvl_label(plan.current_level);
-    draw_text(pm, &fonts.semibold, 16.0, gx + 22.0, ly + 400.0, &cur_lbl, c.silver, 0.0);
+    draw_text(
+        pm,
+        &fonts.semibold,
+        16.0,
+        gx + 22.0,
+        ly + 400.0,
+        &cur_lbl,
+        c.silver,
+        0.0,
+    );
     let cur_pct = format!("{:.1}%", lvl_ratio * 100.0);
-    draw_text(pm, &fonts.bold, 40.0, gx + 22.0, ly + 446.0, &cur_pct, c.secondary_accent, -0.8);
+    draw_text(
+        pm,
+        &fonts.bold,
+        40.0,
+        gx + 22.0,
+        ly + 446.0,
+        &cur_pct,
+        c.secondary_accent,
+        -0.8,
+    );
 
     let cur_xp_sub = format!(
         "{} / {} XP",
         lang.format_number(plan.current_level_xp),
         lang.format_number(plan.current_level_max_xp)
     );
-    draw_text(pm, &fonts.semibold, 16.0, gx, ly + 506.0, &cur_xp_sub, c.text_soft, 0.0);
+    draw_text(
+        pm,
+        &fonts.semibold,
+        16.0,
+        gx,
+        ly + 506.0,
+        &cur_xp_sub,
+        c.text_soft,
+        0.0,
+    );
 
     // Right Top: Giant Keynote Hero Card
     let rx = lx + lw + 24.0;
@@ -532,12 +867,56 @@ fn render_ultra_rings_body(
     draw_bento_card(pm, rx, ly, rw, hero_h, c.card_bg, c.hairline);
 
     let (hero_eyebrow, hero_value, hero_sub) = hero_metrics(plan, lang, verb_msgs);
-    draw_text(pm, &fonts.bold, 13.5, rx + 38.0, ly + 44.0, hero_eyebrow, c.silver, 1.2);
+    draw_text(
+        pm,
+        &fonts.bold,
+        13.5,
+        rx + 38.0,
+        ly + 44.0,
+        hero_eyebrow,
+        c.silver,
+        1.2,
+    );
     let hero_sz = if hero_value.len() > 10 { 90.0 } else { 112.0 };
-    draw_text(pm, &fonts.bold, hero_sz, rx + 36.0, ly + 178.0, &hero_value, c.white, -2.5);
-    draw_text(pm, &fonts.semibold, 22.0, rx + 38.0, ly + 230.0, &hero_sub, c.accent, 0.0);
-    draw_line(pm, rx + 38.0, ly + hero_h - 58.0, rx + rw - 38.0, ly + hero_h - 58.0, c.hairline, 1.0);
-    draw_text(pm, &fonts.regular, 15.0, rx + 38.0, ly + hero_h - 28.0, lang.hero_footnote(), c.silver, 0.0);
+    draw_text(
+        pm,
+        &fonts.bold,
+        hero_sz,
+        rx + 36.0,
+        ly + 178.0,
+        &hero_value,
+        c.white,
+        -2.5,
+    );
+    draw_text(
+        pm,
+        &fonts.semibold,
+        22.0,
+        rx + 38.0,
+        ly + 230.0,
+        &hero_sub,
+        c.accent,
+        0.0,
+    );
+    draw_line(
+        pm,
+        rx + 38.0,
+        ly + hero_h - 58.0,
+        rx + rw - 38.0,
+        ly + hero_h - 58.0,
+        c.hairline,
+        1.0,
+    );
+    draw_text(
+        pm,
+        &fonts.regular,
+        15.0,
+        rx + 38.0,
+        ly + hero_h - 28.0,
+        lang.hero_footnote(),
+        c.silver,
+        0.0,
+    );
 
     // Right Bottom: 2 Crisp KPI Tiles
     let ky = ly + hero_h + 24.0;
@@ -546,20 +925,56 @@ fn render_ultra_rings_body(
 
     // KPI 1: XP Difference
     draw_bento_card(pm, rx, ky, kw, kh, c.card_bg, c.hairline);
-    draw_text(pm, &fonts.bold, 13.0, rx + 34.0, ky + 40.0, &diff_label.to_uppercase(), c.silver, 1.2);
+    draw_text(
+        pm,
+        &fonts.bold,
+        13.0,
+        rx + 34.0,
+        ky + 40.0,
+        &diff_label.to_uppercase(),
+        c.silver,
+        1.2,
+    );
     let diff_short = diff_val.trim_end_matches(" XP");
-    draw_text(pm, &fonts.bold, 52.0, rx + 32.0, ky + 126.0, diff_short, c.white, -1.2);
+    draw_text(
+        pm,
+        &fonts.bold,
+        52.0,
+        rx + 32.0,
+        ky + 126.0,
+        diff_short,
+        c.white,
+        -1.2,
+    );
     let xp_ratio = format!(
         "{} / {} XP",
         lang.format_number(plan.current_total_xp),
         lang.format_number(plan.target_total_xp)
     );
-    draw_text(pm, &fonts.regular, 16.0, rx + 34.0, ky + kh - 34.0, &xp_ratio, c.silver, 0.0);
+    draw_text(
+        pm,
+        &fonts.regular,
+        16.0,
+        rx + 34.0,
+        ky + kh - 34.0,
+        &xp_ratio,
+        c.silver,
+        0.0,
+    );
 
     // KPI 2: Total Time / Deadline Days
     let k2x = rx + kw + 24.0;
     draw_bento_card(pm, k2x, ky, kw, kh, c.card_bg, c.hairline);
-    draw_text(pm, &fonts.bold, 13.0, k2x + 34.0, ky + 40.0, lang.hero_total_eyebrow(), c.silver, 1.2);
+    draw_text(
+        pm,
+        &fonts.bold,
+        13.0,
+        k2x + 34.0,
+        ky + 40.0,
+        lang.hero_total_eyebrow(),
+        c.silver,
+        1.2,
+    );
     draw_text(
         pm,
         &fonts.bold,
@@ -573,9 +988,22 @@ fn render_ultra_rings_body(
     let k2_sub = if plan.has_deadline {
         lang.days_remaining_label(plan.days_remaining)
     } else {
-        format!("{} {}", lang.format_number(plan.medium.total_messages), verb_msgs)
+        format!(
+            "{} {}",
+            lang.format_number(plan.medium.total_messages),
+            verb_msgs
+        )
     };
-    draw_text(pm, &fonts.regular, 16.0, k2x + 34.0, ky + kh - 34.0, &k2_sub, c.silver, 0.0);
+    draw_text(
+        pm,
+        &fonts.regular,
+        16.0,
+        k2x + 34.0,
+        ky + kh - 34.0,
+        &k2_sub,
+        c.silver,
+        0.0,
+    );
 }
 
 /// Layout 2 (Pure Option 5): Apple Keynote Poster with giant editorial typography.
@@ -617,7 +1045,15 @@ fn render_keynote_body(
         c.white,
     );
     let disp_name = truncate_text(&fonts.bold, 42.0, &plan.username, lw - 80.0);
-    draw_text_centered(pm, &fonts.bold, 42.0, center_x, top_y + 268.0, &disp_name, c.white);
+    draw_text_centered(
+        pm,
+        &fonts.bold,
+        42.0,
+        center_x,
+        top_y + 268.0,
+        &disp_name,
+        c.white,
+    );
     let flow = format!(
         "{} {}  →  {} {}",
         lang.level_word(),
@@ -625,7 +1061,15 @@ fn render_keynote_body(
         lang.level_word(),
         plan.target_level
     );
-    draw_text_centered(pm, &fonts.semibold, 23.0, center_x, top_y + 312.0, &flow, c.secondary_accent);
+    draw_text_centered(
+        pm,
+        &fonts.semibold,
+        23.0,
+        center_x,
+        top_y + 312.0,
+        &flow,
+        c.secondary_accent,
+    );
 
     // Progress bar + XP summary
     let bx = lx + 54.0;
@@ -637,36 +1081,116 @@ fn render_keynote_body(
         fill_rounded_rect(pm, bx, by, fw, 13.0, 6.5, c.accent);
     }
     let diff_line = format!("{diff_val} ({diff_label})");
-    draw_text(pm, &fonts.bold, 24.0, bx, by + 56.0, &diff_line, c.white, -0.3);
+    draw_text(
+        pm,
+        &fonts.bold,
+        24.0,
+        bx,
+        by + 56.0,
+        &diff_line,
+        c.white,
+        -0.3,
+    );
     let ratio_line = format!(
         "{} / {} XP • {:.1}%",
         lang.format_number(plan.current_total_xp),
         lang.format_number(plan.target_total_xp),
         plan.progress_percent
     );
-    draw_text(pm, &fonts.regular, 17.0, bx, by + 92.0, &ratio_line, c.silver, 0.0);
+    draw_text(
+        pm,
+        &fonts.regular,
+        17.0,
+        bx,
+        by + 92.0,
+        &ratio_line,
+        c.silver,
+        0.0,
+    );
 
     // Right Giant Keynote Typography card
     let (hero_eyebrow, hero_value, hero_sub) = hero_metrics(plan, lang, verb_msgs);
     let tx = rx + 56.0;
-    draw_text(pm, &fonts.bold, 15.0, tx, top_y + 58.0, hero_eyebrow, c.silver, 1.4);
+    draw_text(
+        pm,
+        &fonts.bold,
+        15.0,
+        tx,
+        top_y + 58.0,
+        hero_eyebrow,
+        c.silver,
+        1.4,
+    );
     let giant_sz = if hero_value.len() > 10 { 116.0 } else { 148.0 };
-    draw_text(pm, &fonts.bold, giant_sz, tx - 4.0, top_y + 268.0, &hero_value, c.white, -3.2);
-    draw_text(pm, &fonts.semibold, 30.0, tx, top_y + 340.0, &hero_sub, c.accent, -0.3);
+    draw_text(
+        pm,
+        &fonts.bold,
+        giant_sz,
+        tx - 4.0,
+        top_y + 268.0,
+        &hero_value,
+        c.white,
+        -3.2,
+    );
+    draw_text(
+        pm,
+        &fonts.semibold,
+        30.0,
+        tx,
+        top_y + 340.0,
+        &hero_sub,
+        c.accent,
+        -0.3,
+    );
 
-    draw_line(pm, tx, top_y + 422.0, rx + rw - 56.0, top_y + 422.0, c.hairline, 1.0);
-    draw_text(pm, &fonts.regular, 19.0, tx, top_y + 474.0, lang.hero_footnote(), c.silver, 0.0);
+    draw_line(
+        pm,
+        tx,
+        top_y + 422.0,
+        rx + rw - 56.0,
+        top_y + 422.0,
+        c.hairline,
+        1.0,
+    );
+    draw_text(
+        pm,
+        &fonts.regular,
+        19.0,
+        tx,
+        top_y + 474.0,
+        lang.hero_footnote(),
+        c.silver,
+        0.0,
+    );
 
     let (fast_val, slow_val) = if plan.has_deadline {
         (
-            plan.optimistic.daily_time_str.as_deref().unwrap_or(&plan.optimistic.total_time_str),
-            plan.conservative.daily_time_str.as_deref().unwrap_or(&plan.conservative.total_time_str),
+            plan.optimistic
+                .daily_time_str
+                .as_deref()
+                .unwrap_or(&plan.optimistic.total_time_str),
+            plan.conservative
+                .daily_time_str
+                .as_deref()
+                .unwrap_or(&plan.conservative.total_time_str),
         )
     } else {
-        (plan.optimistic.total_time_str.as_str(), plan.conservative.total_time_str.as_str())
+        (
+            plan.optimistic.total_time_str.as_str(),
+            plan.conservative.total_time_str.as_str(),
+        )
     };
     let range_txt = lang.keynote_range_line(fast_val, slow_val);
-    draw_text(pm, &fonts.semibold, 19.0, tx, top_y + 516.0, &range_txt, c.secondary_accent, 0.0);
+    draw_text(
+        pm,
+        &fonts.semibold,
+        19.0,
+        tx,
+        top_y + 516.0,
+        &range_txt,
+        c.secondary_accent,
+        0.0,
+    );
 }
 
 /// Layout 3: Classic Apple Bento Grid (includes full Daily Schedule tile grid when deadline is set).
@@ -711,31 +1235,102 @@ fn render_bento_body(
     let id_x = av_x + avatar_size as f32 + 24.0;
     let id_max_w = (left_x + left_w - 36.0) - id_x;
     let display_name = truncate_text(&fonts.bold, 36.0, &plan.username, id_max_w);
-    draw_text(pm, &fonts.bold, 36.0, id_x, av_y + 36.0, &display_name, c.white, -0.5);
+    draw_text(
+        pm,
+        &fonts.bold,
+        36.0,
+        id_x,
+        av_y + 36.0,
+        &display_name,
+        c.white,
+        -0.5,
+    );
 
     let flow_y = av_y + 68.0;
     let lvl_a = format!("{} {}", lang.level_word(), plan.current_level);
     let lvl_b = format!("{} {}", lang.level_word(), plan.target_level);
-    let w_a = draw_text(pm, &fonts.semibold, 21.0, id_x, flow_y, &lvl_a, c.white, 0.0);
-    let w_arr = draw_text(pm, &fonts.bold, 21.0, id_x + w_a + 12.0, flow_y, "→", c.accent, 0.0);
-    draw_text(pm, &fonts.semibold, 21.0, id_x + w_a + 12.0 + w_arr + 12.0, flow_y, &lvl_b, c.white, 0.0);
+    let w_a = draw_text(
+        pm,
+        &fonts.semibold,
+        21.0,
+        id_x,
+        flow_y,
+        &lvl_a,
+        c.white,
+        0.0,
+    );
+    let w_arr = draw_text(
+        pm,
+        &fonts.bold,
+        21.0,
+        id_x + w_a + 12.0,
+        flow_y,
+        "→",
+        c.accent,
+        0.0,
+    );
+    draw_text(
+        pm,
+        &fonts.semibold,
+        21.0,
+        id_x + w_a + 12.0 + w_arr + 12.0,
+        flow_y,
+        &lvl_b,
+        c.white,
+        0.0,
+    );
 
     let lvl_sub = lang.xp_in_level(
         &lang.format_number(plan.current_level_xp),
         &lang.format_number(plan.current_level_max_xp),
         plan.current_level,
     );
-    draw_text(pm, &fonts.regular, 15.0, id_x, flow_y + 26.0, &lvl_sub, c.muted, 0.0);
+    draw_text(
+        pm,
+        &fonts.regular,
+        15.0,
+        id_x,
+        flow_y + 26.0,
+        &lvl_sub,
+        c.muted,
+        0.0,
+    );
 
     let prog_bottom = top_y + top_h - 34.0;
     let bar_x = left_x + 36.0;
     let bar_w = left_w - 72.0;
     let bar_y = prog_bottom - 42.0;
 
-    let lbl_w = draw_text(pm, &fonts.regular, 16.0, bar_x, bar_y - 16.0, diff_label, c.silver, 0.0);
-    draw_text(pm, &fonts.bold, 28.0, bar_x + lbl_w + 12.0, bar_y - 15.0, diff_val, c.white, -0.3);
+    let lbl_w = draw_text(
+        pm,
+        &fonts.regular,
+        16.0,
+        bar_x,
+        bar_y - 16.0,
+        diff_label,
+        c.silver,
+        0.0,
+    );
+    draw_text(
+        pm,
+        &fonts.bold,
+        28.0,
+        bar_x + lbl_w + 12.0,
+        bar_y - 15.0,
+        diff_val,
+        c.white,
+        -0.3,
+    );
     let pct_text = format!("{:.1}%", plan.progress_percent);
-    draw_text_right(pm, &fonts.semibold, 18.0, bar_x + bar_w, bar_y - 16.0, &pct_text, c.accent);
+    draw_text_right(
+        pm,
+        &fonts.semibold,
+        18.0,
+        bar_x + bar_w,
+        bar_y - 16.0,
+        &pct_text,
+        c.accent,
+    );
 
     fill_rounded_rect(pm, bar_x, bar_y, bar_w, 11.0, 5.5, c.track_bg);
     let fill_w = (bar_w * (plan.progress_ratio as f32)).clamp(0.0, bar_w);
@@ -743,27 +1338,88 @@ fn render_bento_body(
         fill_rounded_rect(pm, bar_x, bar_y, fill_w, 11.0, 5.5, c.accent);
     }
 
-    draw_text(pm, &fonts.regular, 15.0, bar_x, prog_bottom, lang.current_target_xp(), c.silver, 0.0);
+    draw_text(
+        pm,
+        &fonts.regular,
+        15.0,
+        bar_x,
+        prog_bottom,
+        lang.current_target_xp(),
+        c.silver,
+        0.0,
+    );
     let xp_ratio = format!(
         "{} / {} XP",
         lang.format_number(plan.current_total_xp),
         lang.format_number(plan.target_total_xp)
     );
-    draw_text_right(pm, &fonts.semibold, 15.0, bar_x + bar_w, prog_bottom, &xp_ratio, c.text_soft);
+    draw_text_right(
+        pm,
+        &fonts.semibold,
+        15.0,
+        bar_x + bar_w,
+        prog_bottom,
+        &xp_ratio,
+        c.text_soft,
+    );
 
     // Hero Card
     let hx = right_x + 36.0;
     let (hero_eyebrow, hero_value, hero_sub) = hero_metrics(plan, lang, verb_msgs);
-    draw_text(pm, &fonts.bold, 13.5, hx, top_y + 44.0, hero_eyebrow, c.silver, 1.2);
+    draw_text(
+        pm,
+        &fonts.bold,
+        13.5,
+        hx,
+        top_y + 44.0,
+        hero_eyebrow,
+        c.silver,
+        1.2,
+    );
 
     let hero_font_size = if plan.has_deadline { 82.0 } else { 100.0 };
     let hero_mid_y = top_y + top_h * 0.50;
-    draw_text(pm, &fonts.bold, hero_font_size, hx, hero_mid_y + 8.0, &hero_value, c.white, -2.2);
-    draw_text(pm, &fonts.semibold, 21.0, hx, hero_mid_y + 48.0, &hero_sub, c.text_soft, 0.0);
+    draw_text(
+        pm,
+        &fonts.bold,
+        hero_font_size,
+        hx,
+        hero_mid_y + 8.0,
+        &hero_value,
+        c.white,
+        -2.2,
+    );
+    draw_text(
+        pm,
+        &fonts.semibold,
+        21.0,
+        hx,
+        hero_mid_y + 48.0,
+        &hero_sub,
+        c.text_soft,
+        0.0,
+    );
 
     let foot_line_y = top_y + top_h - 62.0;
-    draw_line(pm, hx, foot_line_y, right_x + right_w - 36.0, foot_line_y, c.hairline, 1.0);
-    draw_text(pm, &fonts.regular, 15.0, hx, top_y + top_h - 32.0, lang.hero_footnote(), c.silver, 0.0);
+    draw_line(
+        pm,
+        hx,
+        foot_line_y,
+        right_x + right_w - 36.0,
+        foot_line_y,
+        c.hairline,
+        1.0,
+    );
+    draw_text(
+        pm,
+        &fonts.regular,
+        15.0,
+        hx,
+        top_y + top_h - 32.0,
+        lang.hero_footnote(),
+        c.silver,
+        0.0,
+    );
 
     // Daily Schedule Card
     if plan.has_deadline && !plan.daily_schedule.is_empty() {
@@ -771,11 +1427,30 @@ fn render_bento_body(
         let sched_h = 232.0;
         let sched_x = 64.0;
         let sched_w = 1792.0;
-        draw_bento_card(pm, sched_x, sched_y, sched_w, sched_h, c.card_bg, c.hairline);
+        draw_bento_card(
+            pm, sched_x, sched_y, sched_w, sched_h, c.card_bg, c.hairline,
+        );
 
-        draw_text(pm, &fonts.bold, 13.5, sched_x + 36.0, sched_y + 38.0, lang.schedule_header(), c.silver, 1.2);
+        draw_text(
+            pm,
+            &fonts.bold,
+            13.5,
+            sched_x + 36.0,
+            sched_y + 38.0,
+            lang.schedule_header(),
+            c.silver,
+            1.2,
+        );
         let rem_label = lang.days_remaining_label(plan.days_remaining);
-        draw_text_right(pm, &fonts.semibold, 14.5, sched_x + sched_w - 36.0, sched_y + 38.0, &rem_label, c.silver);
+        draw_text_right(
+            pm,
+            &fonts.semibold,
+            14.5,
+            sched_x + sched_w - 36.0,
+            sched_y + 38.0,
+            &rem_label,
+            c.silver,
+        );
 
         let total_tiles = plan.daily_schedule.len() + usize::from(plan.overflow_days > 0);
         let cols = total_tiles.min(7).max(1);
@@ -794,8 +1469,16 @@ fn render_bento_body(
             let tx = grid_x + col as f32 * (tile_w + gap);
             let ty = grid_y + row as f32 * (tile_h + gap);
 
-            let bg = if item.is_today { c.tile_today_bg } else { c.tile_bg };
-            let border = if item.is_today { c.hairline_strong } else { c.hairline };
+            let bg = if item.is_today {
+                c.tile_today_bg
+            } else {
+                c.tile_bg
+            };
+            let border = if item.is_today {
+                c.hairline_strong
+            } else {
+                c.hairline
+            };
             fill_rounded_rect(pm, tx, ty, tile_w, tile_h, 13.0, bg);
             stroke_rounded_rect(pm, tx, ty, tile_w, tile_h, 13.0, border, 1.0);
 
@@ -836,7 +1519,16 @@ fn render_bento_body(
             );
             if rows == 1 {
                 let msgs_str = format!("{} msgs", lang.format_number(item.messages));
-                draw_text(pm, &fonts.regular, 14.0, tx + pad_x, ty + tile_h - 18.0, &msgs_str, c.silver, 0.0);
+                draw_text(
+                    pm,
+                    &fonts.regular,
+                    14.0,
+                    tx + pad_x,
+                    ty + tile_h - 18.0,
+                    &msgs_str,
+                    c.silver,
+                    0.0,
+                );
             }
         }
 
@@ -851,8 +1543,26 @@ fn render_bento_body(
             stroke_rounded_rect(pm, tx, ty, tile_w, tile_h, 13.0, c.hairline, 1.0);
             let top_text_y = ty + (if rows == 1 { 34.0 } else { 25.0 });
             let more = lang.more_days_label(plan.overflow_days);
-            draw_text(pm, &fonts.bold, 15.0, tx + 16.0, top_text_y, &more, c.white, 0.0);
-            draw_text(pm, &fonts.regular, 14.0, tx + 16.0, ty + tile_h - 22.0, lang.same_pace(), c.silver, 0.0);
+            draw_text(
+                pm,
+                &fonts.bold,
+                15.0,
+                tx + 16.0,
+                top_text_y,
+                &more,
+                c.white,
+                0.0,
+            );
+            draw_text(
+                pm,
+                &fonts.regular,
+                14.0,
+                tx + 16.0,
+                ty + tile_h - 22.0,
+                lang.same_pace(),
+                c.silver,
+                0.0,
+            );
         }
     }
 }
@@ -903,7 +1613,16 @@ fn render_scenarios_footer(
     let bot_w = 1792.0;
     draw_bento_card(pm, bot_x, bot_y, bot_w, bot_h, c.card_bg, c.hairline);
 
-    draw_text(pm, &fonts.bold, 13.5, bot_x + 36.0, bot_y + 38.0, lang.scenarios_header(), c.silver, 1.2);
+    draw_text(
+        pm,
+        &fonts.bold,
+        13.5,
+        bot_x + 36.0,
+        bot_y + 38.0,
+        lang.scenarios_header(),
+        c.silver,
+        1.2,
+    );
 
     let inner_x = bot_x + 36.0;
     let inner_w = bot_w - 72.0;
@@ -924,7 +1643,15 @@ fn render_scenarios_footer(
         plan.has_deadline,
         lang,
     );
-    draw_line(pm, inner_x + col_w - 16.0, bot_y + 62.0, inner_x + col_w - 16.0, bot_y + bot_h - 28.0, c.hairline, 1.0);
+    draw_line(
+        pm,
+        inner_x + col_w - 16.0,
+        bot_y + 62.0,
+        inner_x + col_w - 16.0,
+        bot_y + bot_h - 28.0,
+        c.hairline,
+        1.0,
+    );
 
     draw_scenario_col(
         pm,
@@ -940,7 +1667,15 @@ fn render_scenarios_footer(
         plan.has_deadline,
         lang,
     );
-    draw_line(pm, inner_x + col_w * 2.0 - 16.0, bot_y + 62.0, inner_x + col_w * 2.0 - 16.0, bot_y + bot_h - 28.0, c.hairline, 1.0);
+    draw_line(
+        pm,
+        inner_x + col_w * 2.0 - 16.0,
+        bot_y + 62.0,
+        inner_x + col_w * 2.0 - 16.0,
+        bot_y + bot_h - 28.0,
+        c.hairline,
+        1.0,
+    );
 
     draw_scenario_col(
         pm,
@@ -981,7 +1716,16 @@ fn draw_scenario_col(
 
     fill_rounded_rect(pm, x, y, pill_w, pill_h, 16.0, pill_bg);
     fill_circle(pm, x + 16.0, y + pill_h * 0.5, 4.0, fg);
-    draw_text(pm, &fonts.semibold, 15.0, x + 28.0, y + 21.5, &pill_label, fg, 0.0);
+    draw_text(
+        pm,
+        &fonts.semibold,
+        15.0,
+        x + 28.0,
+        y + 21.5,
+        &pill_label,
+        fg,
+        0.0,
+    );
 
     let msgs_fmt = lang.format_number(sc.total_messages);
     let (primary, meta) = if has_deadline {
@@ -1016,8 +1760,26 @@ fn draw_scenario_col(
         )
     };
 
-    draw_text(pm, &fonts.bold, 42.0, x, y + 86.0, &primary, primary_text, -1.0);
-    draw_text(pm, &fonts.regular, 15.5, x, y + 116.0, &meta, secondary_text, 0.0);
+    draw_text(
+        pm,
+        &fonts.bold,
+        42.0,
+        x,
+        y + 86.0,
+        &primary,
+        primary_text,
+        -1.0,
+    );
+    draw_text(
+        pm,
+        &fonts.regular,
+        15.5,
+        x,
+        y + 116.0,
+        &meta,
+        secondary_text,
+        0.0,
+    );
 }
 
 /// Anti-aliased Apple Fitness Ring with rounded end-caps.
@@ -1152,7 +1914,8 @@ fn draw_avatar(
             premul.push(((px.0[2] as u32 * a + 127) / 255) as u8);
             premul.push(px.0[3]);
         }
-        if let Some(av_pm) = IntSize::from_wh(size, size).and_then(|sz| Pixmap::from_vec(premul, sz))
+        if let Some(av_pm) =
+            IntSize::from_wh(size, size).and_then(|sz| Pixmap::from_vec(premul, sz))
         {
             pm.draw_pixmap(
                 x.round() as i32,
@@ -1224,9 +1987,16 @@ pub fn pixmap_to_half_preview_rgba(pm: &Pixmap) -> (usize, usize, Vec<u8>) {
             let p10 = pixels[row1 + x0];
             let p11 = pixels[row1 + x0 + 1];
             // Infographic background is 100% opaque (alpha=255), so averaging premultiplied channels is exact
-            let r = ((p00.red() as u16 + p01.red() as u16 + p10.red() as u16 + p11.red() as u16) >> 2) as u8;
-            let g = ((p00.green() as u16 + p01.green() as u16 + p10.green() as u16 + p11.green() as u16) >> 2) as u8;
-            let b = ((p00.blue() as u16 + p01.blue() as u16 + p10.blue() as u16 + p11.blue() as u16) >> 2) as u8;
+            let r = ((p00.red() as u16 + p01.red() as u16 + p10.red() as u16 + p11.red() as u16)
+                >> 2) as u8;
+            let g = ((p00.green() as u16
+                + p01.green() as u16
+                + p10.green() as u16
+                + p11.green() as u16)
+                >> 2) as u8;
+            let b =
+                ((p00.blue() as u16 + p01.blue() as u16 + p10.blue() as u16 + p11.blue() as u16)
+                    >> 2) as u8;
             out.push(r);
             out.push(g);
             out.push(b);
@@ -1275,7 +2045,13 @@ fn fill_rounded_rect(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, co
         let mut paint = Paint::default();
         paint.set_color(color.to_skia());
         paint.anti_alias = true;
-        pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        pm.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
 }
 
@@ -1306,7 +2082,13 @@ fn fill_circle(pm: &mut Pixmap, cx: f32, cy: f32, r: f32, color: RgbaColor) {
         let mut paint = Paint::default();
         paint.set_color(color.to_skia());
         paint.anti_alias = true;
-        pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        pm.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
 }
 
@@ -1398,7 +2180,8 @@ fn draw_text(
         if let Some(prev) = prev_id {
             pen_x += scaled.kern(prev, gid) + tracking;
         }
-        let glyph = gid.with_scale_and_position(PxScale::from(px), ab_glyph::point(pen_x, baseline_y));
+        let glyph =
+            gid.with_scale_and_position(PxScale::from(px), ab_glyph::point(pen_x, baseline_y));
         if let Some(outlined) = font.outline_glyph(glyph) {
             let bounds = outlined.px_bounds();
             let min_x = bounds.min.x.floor() as i32;
@@ -1416,9 +2199,15 @@ fn draw_text(
                 let idx = (px_y * pm_w + px_x) as usize;
                 let dst = pixels[idx];
                 let inv = 1.0 - alpha;
-                let out_r = (color.0 as f32 * alpha + dst.red() as f32 * inv).round().clamp(0.0, 255.0) as u8;
-                let out_g = (color.1 as f32 * alpha + dst.green() as f32 * inv).round().clamp(0.0, 255.0) as u8;
-                let out_b = (color.2 as f32 * alpha + dst.blue() as f32 * inv).round().clamp(0.0, 255.0) as u8;
+                let out_r = (color.0 as f32 * alpha + dst.red() as f32 * inv)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let out_g = (color.1 as f32 * alpha + dst.green() as f32 * inv)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                let out_b = (color.2 as f32 * alpha + dst.blue() as f32 * inv)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
                 if let Some(blended) = PremultipliedColorU8::from_rgba(out_r, out_g, out_b, 255) {
                     pixels[idx] = blended;
                 }
@@ -1453,5 +2242,14 @@ fn draw_text_centered(
     color: RgbaColor,
 ) {
     let w = measure_text(font, px, text, 0.0);
-    draw_text(pm, font, px, center_x - w * 0.5, baseline_y, text, color, 0.0);
+    draw_text(
+        pm,
+        font,
+        px,
+        center_x - w * 0.5,
+        baseline_y,
+        text,
+        color,
+        0.0,
+    );
 }

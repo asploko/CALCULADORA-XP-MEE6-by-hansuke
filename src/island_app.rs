@@ -287,6 +287,7 @@ pub struct DynamicIslandApp {
     connected_rank: Option<usize>,
     last_sync_clock: Option<String>,
     sync_error: Option<String>,
+    failure_history: Vec<String>,
     sync_rx: Option<mee6_api::Search>,
     rank_cache: mee6_api::RankCache,
     rank_hint: String,
@@ -393,6 +394,7 @@ impl DynamicIslandApp {
             connected_rank: None,
             last_sync_clock: None,
             sync_error: None,
+            failure_history: Vec::new(),
             sync_rx: None,
             rank_cache: cfg.rank_cache,
             rank_hint: cfg.rank_hint.map(|n| n.to_string()).unwrap_or_default(),
@@ -747,6 +749,14 @@ impl DynamicIslandApp {
                     }
                     Err(e) => {
                         self.sync_error = Some(e.clone());
+                        self.failure_history.push(format!(
+                            "{} · {}",
+                            Local::now().format("%d/%m %H:%M"),
+                            e
+                        ));
+                        if self.failure_history.len() > 20 {
+                            self.failure_history.remove(0);
+                        }
                         self.show_toast(e, 50.0);
                     }
                 }
@@ -1848,7 +1858,16 @@ impl DynamicIslandApp {
                             .min_size(Vec2::new(100.0, 31.0)),
                     )
                     .clicked();
-                if image || text {
+                let short = ui
+                    .add_enabled(
+                        valid,
+                        egui::Button::new(RichText::new("Curto").size(11.5))
+                            .fill(pal.card_alt)
+                            .rounding(8.0)
+                            .min_size(Vec2::new(52.0, 31.0)),
+                    )
+                    .clicked();
+                if image || text || short {
                     let result = if image {
                         forecast_image(plan, self.avatar.as_ref(), self.lang).and_then(|img| {
                             Clipboard::new()
@@ -1856,8 +1875,19 @@ impl DynamicIslandApp {
                                 .map_err(|e| e.to_string())
                         })
                     } else {
+                        let value = if short {
+                            format!(
+                                "{} → Nv. {} · {} XP · {} msgs restantes",
+                                plan.username,
+                                plan.target_level,
+                                format_xp_number(plan.abs_xp_difference),
+                                format_xp_number(plan.medium.total_messages)
+                            )
+                        } else {
+                            build_discord_markdown(plan, self.lang)
+                        };
                         Clipboard::new()
-                            .and_then(|mut cb| cb.set_text(build_discord_markdown(plan, self.lang)))
+                            .and_then(|mut cb| cb.set_text(value))
                             .map_err(|e| e.to_string())
                     };
                     self.show_toast(
@@ -2592,8 +2622,52 @@ impl DynamicIslandApp {
         self.hidden_for_game
     }
 
+    fn restore_defaults(&mut self) {
+        let defaults = IslandConfig::default();
+        self.island_theme = defaults.island_theme;
+        self.island_shape = defaults.island_shape;
+        self.island_position = defaults.island_position;
+        self.anim_style = defaults.anim_style;
+        self.spectrum_style = defaults.spectrum_style;
+        self.hover_expand = defaults.hover_expand;
+        self.free_position = defaults.free_position;
+        self.run_on_startup = defaults.run_on_startup;
+        self.auto_sync_discord = defaults.auto_sync_discord;
+        self.confirm_message = defaults.confirm_message;
+        self.sound_enabled = defaults.sound_enabled;
+        self.alert_sound = defaults.alert_sound;
+        self.progress.size = defaults.progress.size;
+        self.progress.game = defaults.progress.game;
+        self.schedule_mode = ScheduleMode::from_u8(defaults.schedule_mode);
+        self.daily_hours = defaults.daily_hours;
+        self.target_level = defaults.target_level;
+        self.failure_history.clear();
+        self.mark_config_dirty();
+        self.show_toast("Configurações restauradas", 30.0);
+    }
+
     fn tab_settings(&mut self, ui: &mut Ui, pal: IslandPalette) {
         ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
+        ui.horizontal(|ui| {
+            if ui
+                .button(RichText::new("Restaurar padrões").size(11.5))
+                .clicked()
+            {
+                self.restore_defaults();
+            }
+            ui.label(
+                RichText::new("Preferências locais")
+                    .size(11.0)
+                    .color(pal.sec),
+            );
+        });
+        if !self.failure_history.is_empty() {
+            ui.collapsing("Histórico de falhas", |ui| {
+                for item in self.failure_history.iter().rev().take(5) {
+                    ui.label(RichText::new(item).size(10.5).color(pal.orange));
+                }
+            });
+        }
         ui.horizontal(|ui| {
             ui.add_sized(
                 [84.0, 26.0],
