@@ -424,7 +424,7 @@ impl DynamicIslandApp {
             physics: IslandPhysics::new(274.0, 38.0),
             // Se ainda não conectou a nenhum servidor, abre direto na aba Conectar!
             active_tab: if has_saved_server { 0 } else { 2 },
-            expanded: !has_saved_server,
+            expanded: true,
             hover_since: None,
             leave_since: None,
             last_scroll_switch: now_inst,
@@ -1061,7 +1061,7 @@ impl DynamicIslandApp {
             }
         } else {
             self.hover_since = None;
-            if self.expanded && !has_focus {
+            if self.expanded && self.hover_expand && !has_focus {
                 let since = *self.leave_since.get_or_insert(now);
                 if since.elapsed() >= StdDuration::from_millis(360) {
                     self.expanded = false;
